@@ -1,16 +1,25 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ArrowLeft } from "lucide-react";
 import { z } from "zod";
+import { formatBogotaDateTime } from "@/lib/date/bogota";
 import { resolvePrivateFileUrl } from "@/lib/storage/private-files";
 import type { Property } from "@/modules/properties/types";
+import {
+  getActiveRequestDeadline,
+  getRemainingTimeInfo,
+  isFinalRequestStatus,
+} from "@/modules/rental-requests/deadlines";
 import { getRequestBundle } from "@/modules/rental-requests/repository";
 import { requestNoteSchema } from "@/modules/rental-requests/schemas";
 import { addRequestNote, executeRequestTransition, reviewRequestDocument } from "@/modules/rental-requests/service";
 import type { RentalRequest, RequestDocument, RequestNote } from "@/modules/rental-requests/types";
 import { getDocumentStatusBadge, getRequestStatusBadge } from "@/modules/shared/status-badges";
+import RequestApplicationDetails from "@/components/requests/RequestApplicationDetails";
 import Alert from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -29,6 +38,7 @@ export default function OwnerRequestDetailPage() {
   const [req, setReq] = useState<RentalRequest | null>(null);
   const [property, setProperty] = useState<Property | null>(null);
   const [docs, setDocs] = useState<RequestDocument[]>([]);
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [returnMsg, setReturnMsg] = useState("");
   const [observations, setObservations] = useState<RequestNote[]>([]);
@@ -52,6 +62,13 @@ export default function OwnerRequestDetailPage() {
     setProperty(bundle.property);
     setDocs(bundle.documents);
     setObservations(bundle.notes);
+
+    if (bundle.request?.applicant_signature_url) {
+      const resolved = await resolvePrivateFileUrl("request-documents", bundle.request.applicant_signature_url);
+      setSignatureUrl(resolved);
+    } else {
+      setSignatureUrl(null);
+    }
   }, [id]);
 
   useEffect(() => {
@@ -143,27 +160,72 @@ export default function OwnerRequestDetailPage() {
 
   if (!req) return <div className="h-48 animate-pulse rounded-2xl bg-surface-secondary" />;
 
+  const isFinal = isFinalRequestStatus(req.status);
+  const activeDeadline = getActiveRequestDeadline(req);
+  const deadlineExpired = activeDeadline ? getRemainingTimeInfo(activeDeadline.deadlineIso).isExpired : false;
+  const canAct = !isFinal && !deadlineExpired;
   const isPending = req.status === "pending";
   const isDocsSubmitted = req.status === "docs_submitted";
   const isReturned = req.status === "returned";
   const statusBadge = getRequestStatusBadge(req.status);
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="mx-auto max-w-2xl space-y-4">
       <PageHeader
         title="Detalle de solicitud"
         subtitle={property ? `${property.name} — ${property.location}` : undefined}
-        actions={<Badge color={statusBadge.color}>{statusBadge.label}</Badge>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge color={statusBadge.color}>{statusBadge.label}</Badge>
+            <Link
+              href="/owner/requests"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground hover:bg-primary-light/60"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Volver</span>
+            </Link>
+          </div>
+        }
       />
 
-      <div className="mb-4 rounded-2xl border border-border bg-card p-4 shadow-xs">
-        <h2 className="mb-2 font-semibold text-foreground">Documentos adjuntos</h2>
+      {req.status === "accepted" && (
+        <Alert variant="success">Solicitud aceptada. El contrato ya está disponible para firma.</Alert>
+      )}
+      {req.status === "rejected" && req.rejection_reason && (
+        <Alert variant="error">Rechazada: {req.rejection_reason}</Alert>
+      )}
+      {req.status === "expired" && (
+        <Alert variant="error">
+          {req.rejection_reason || "Esta solicitud venció automáticamente al cumplirse el plazo de etapa."}
+        </Alert>
+      )}
+      {req.status === "property_rented" && (
+        <Alert variant="warning">
+          El inmueble ya fue arrendado mediante otro contrato y esta solicitud se cerró automáticamente.
+        </Alert>
+      )}
+      {req.status === "returned" && req.return_message && (
+        <Alert variant="warning">Devuelta al inquilino: {req.return_message}</Alert>
+      )}
+      {!isFinal && deadlineExpired && (
+        <Alert variant="error">
+          El plazo de la etapa vigente venció; la solicitud no admite nuevas transiciones y será cerrada como expirada.
+        </Alert>
+      )}
+
+      <RequestApplicationDetails req={req} signatureUrl={signatureUrl} />
+
+      <div className="rounded-2xl border border-border bg-card p-4 shadow-xs">
+        <h2 className="mb-2 font-semibold text-foreground">Documentos adjuntos (Filtro 2)</h2>
         {docs.length === 0 && <p className="text-sm text-muted">Aún no se han subido documentos.</p>}
         <ul className="flex flex-col gap-2">
           {docs.map((d) => {
             const docBadge = getDocumentStatusBadge(d.status);
             return (
-              <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 text-sm last:border-b-0 last:pb-0">
+              <li
+                key={d.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2 text-sm last:border-b-0 last:pb-0"
+              >
                 <button
                   type="button"
                   onClick={() => void openDocument(d.file_url)}
@@ -173,7 +235,7 @@ export default function OwnerRequestDetailPage() {
                 </button>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge color={docBadge.color}>{docBadge.label}</Badge>
-                  {(isDocsSubmitted || isReturned) && (
+                  {canAct && (isDocsSubmitted || isReturned) && (
                     <>
                       <Button
                         type="button"
@@ -213,52 +275,62 @@ export default function OwnerRequestDetailPage() {
         )}
       </div>
 
-      {isPending && (
+      {canAct && isPending && (
         <div className="rounded-2xl border border-border bg-card p-4 shadow-xs">
           <h2 className="mb-3 font-semibold text-foreground">Primer filtro (plazo 5 días)</h2>
           <div className="flex flex-col gap-3">
-            <Button onClick={() => void firstAccept()} loading={loading}>Aceptar primer filtro</Button>
-            <Textarea label="Motivo del rechazo (en caso de rechazar)" placeholder="Explica el motivo..." value={reason} onChange={(e) => setReason(e.target.value)} />
-            <Button variant="danger" onClick={() => askReject("first_reject")} loading={loading}>Rechazar solicitud</Button>
+            <Button onClick={() => void firstAccept()} loading={loading}>
+              Aceptar primer filtro
+            </Button>
+            <Textarea
+              label="Motivo del rechazo (en caso de rechazar)"
+              placeholder="Explica el motivo..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <Button variant="danger" onClick={() => askReject("first_reject")} loading={loading}>
+              Rechazar solicitud
+            </Button>
           </div>
         </div>
       )}
 
-      {(isDocsSubmitted || isReturned) && (
+      {canAct && (isDocsSubmitted || isReturned) && (
         <div className="rounded-2xl border border-border bg-card p-4 shadow-xs">
-          <h2 className="mb-3 font-semibold text-foreground">Segundo filtro</h2>
+          <h2 className="mb-3 font-semibold text-foreground">Segundo filtro (plazo 5 días)</h2>
           <div className="flex flex-col gap-3">
-            <Button onClick={() => void secondAccept()} loading={loading}>Aceptar definitivamente y generar contrato</Button>
-            <Textarea label="Motivo del rechazo" placeholder="Explica el motivo..." value={reason} onChange={(e) => setReason(e.target.value)} />
-            <Button variant="danger" onClick={() => askReject("second_reject")} loading={loading}>Rechazar solicitud</Button>
+            <Button onClick={() => void secondAccept()} loading={loading}>
+              Aceptar definitivamente y generar contrato
+            </Button>
+            <Textarea
+              label="Motivo del rechazo"
+              placeholder="Explica el motivo..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <Button variant="danger" onClick={() => askReject("second_reject")} loading={loading}>
+              Rechazar solicitud
+            </Button>
             <Textarea
               label="Mensaje de devolución"
               placeholder="Indica qué documento falta o debe corregirse..."
               value={returnMsg}
               onChange={(e) => setReturnMsg(e.target.value)}
             />
-            <Button variant="secondary" onClick={secondReturn} loading={loading}>Devolver solicitud</Button>
+            <Button variant="secondary" onClick={secondReturn} loading={loading}>
+              Devolver solicitud
+            </Button>
           </div>
         </div>
       )}
 
-      {req.status === "accepted" && (
-        <Alert variant="success">Solicitud aceptada. El contrato ya está disponible para firma.</Alert>
-      )}
-      {req.status === "rejected" && req.rejection_reason && (
-        <Alert variant="error">Rechazada: {req.rejection_reason}</Alert>
-      )}
-      {req.status === "returned" && req.return_message && (
-        <Alert variant="warning" className="mt-4">Devuelta: {req.return_message}</Alert>
-      )}
-
-      <form onSubmit={handleNoteSubmit(onSaveNote)} className="mt-4 rounded-2xl border border-border bg-card p-4 shadow-xs" noValidate>
+      <form onSubmit={handleNoteSubmit(onSaveNote)} className="rounded-2xl border border-border bg-card p-4 shadow-xs" noValidate>
         <h2 className="mb-2 font-semibold text-foreground">Observaciones privadas</h2>
         <ul className="mb-3 flex flex-col gap-2 text-sm">
           {observations.map((o, i) => (
             <li key={o.id || i} className="border-b border-border pb-1.5">
               <p>{o.text}</p>
-              <p className="text-xs text-muted">{new Date(o.created_at).toLocaleString("es-CO")}</p>
+              <p className="text-xs text-muted">{formatBogotaDateTime(o.created_at)}</p>
             </li>
           ))}
           {observations.length === 0 && <li className="text-xs text-muted">Sin observaciones privadas aún.</li>}

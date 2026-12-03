@@ -37,6 +37,10 @@ export default function HomePage() {
   const [rentalType, setRentalType] = useState("");
   const [petsAllowed, setPetsAllowed] = useState(false);
   const [furnished, setFurnished] = useState("");
+  const [parkingFilter, setParkingFilter] = useState<"" | "with" | "without">("");
+  const [administrationFilter, setAdministrationFilter] = useState<"" | "included" | "separate">("");
+  const [stratum, setStratum] = useState("");
+  const [ageCategory, setAgeCategory] = useState<"" | NonNullable<Property["property_age_category"]>>("");
   const [sort, setSort] = useState<"recent" | "price_asc" | "price_desc">("recent");
   const [page, setPage] = useState(1);
   const [view, setView] = useState<"list" | "map">("list");
@@ -56,6 +60,10 @@ export default function HomePage() {
     rentalType,
     petsAllowed: petsAllowed || undefined,
     furnished,
+    parkingFilter,
+    administrationFilter,
+    stratum,
+    ageCategory,
     sort,
     page,
     pageSize: PAGE_SIZE,
@@ -110,6 +118,22 @@ export default function HomePage() {
     setFurnished(v);
     setPage(1);
   };
+  const handleFilterParking = (v: "" | "with" | "without") => {
+    setParkingFilter(v);
+    setPage(1);
+  };
+  const handleFilterAdmin = (v: "" | "included" | "separate") => {
+    setAdministrationFilter(v);
+    setPage(1);
+  };
+  const handleFilterStratum = (v: string) => {
+    setStratum(v);
+    setPage(1);
+  };
+  const handleFilterAge = (v: "" | NonNullable<Property["property_age_category"]>) => {
+    setAgeCategory(v);
+    setPage(1);
+  };
   const handleSort = (v: "recent" | "price_asc" | "price_desc") => {
     setSort(v);
     setPage(1);
@@ -153,6 +177,14 @@ export default function HomePage() {
           setPetsAllowed={handleFilterPets}
           furnished={furnished}
           setFurnished={handleFilterFurnished}
+          parkingFilter={parkingFilter}
+          setParkingFilter={handleFilterParking}
+          administrationFilter={administrationFilter}
+          setAdministrationFilter={handleFilterAdmin}
+          stratum={stratum}
+          setStratum={handleFilterStratum}
+          ageCategory={ageCategory}
+          setAgeCategory={handleFilterAge}
           sort={sort}
           setSort={handleSort}
         />

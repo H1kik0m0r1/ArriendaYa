@@ -19,6 +19,12 @@ import {
 import { isDemoMode } from "@/lib/config/env";
 import { getBogotaTodayIso } from "@/lib/date/bogota";
 import { isValidVideoUrl } from "@/lib/utils";
+import {
+  formatAdministrationSummary,
+  formatParkingSummary,
+  getAgeCategoryLabel,
+  getNearbyCategoryLabel,
+} from "@/modules/properties/characteristics";
 import { getPropertyById, recordAuthenticatedPropertyView } from "@/modules/properties/repository";
 import type { Property } from "@/modules/properties/types";
 import { scheduleVisitSchema, type ScheduleVisitValues } from "@/modules/visits/schemas";
@@ -201,6 +207,12 @@ export default function PropertyDetailPage() {
   const images = property.property_images?.length ? property.property_images.map((i) => i.url) : [];
   const priceSuffix =
     property.price_period === "mes" ? "/mes" : property.price_period === "dia" ? "/día" : "/hora";
+  const adminSummary = formatAdministrationSummary(property);
+  const parkingSummary = formatParkingSummary(property);
+  const ageLabel =
+    getAgeCategoryLabel(property.property_age_category) ||
+    (property.condition === "nueva" ? "Para estrenar (ref. anterior)" : property.condition === "usada" ? "Usada (ref. anterior)" : "");
+  const nearbyPlaces = Array.isArray(property.nearby_places) ? property.nearby_places : [];
 
   const nameField = register("name");
   const phoneField = register("phone");
@@ -265,56 +277,155 @@ export default function PropertyDetailPage() {
       </Card>
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
-        <Card>
-          <CardHeader>
-            <h2 className="text-lg font-semibold text-primary-dark">Descripción y características</h2>
-          </CardHeader>
-          <CardBody className="space-y-4">
-            <p className="whitespace-pre-line text-sm leading-relaxed text-foreground">
-              {property.description}
-            </p>
-            <dl className="grid grid-cols-1 gap-2.5 border-t border-border pt-4 text-sm sm:grid-cols-2">
-              <div><dt className="inline font-medium text-muted">Máx. personas:</dt> <dd className="inline">{property.max_people}</dd></div>
-              <div><dt className="inline font-medium text-muted">Área:</dt> <dd className="inline">{property.area_sqm} m²</dd></div>
-              <div><dt className="inline font-medium text-muted">Modalidad:</dt> <dd className="inline">{property.rental_type}</dd></div>
-              <div>
-                <dt className="inline font-medium text-muted">Máx. tiempo:</dt>{" "}
-                <dd className="inline">{property.max_rental_days ? `${property.max_rental_days} días` : "Sin máximo"}</dd>
-              </div>
-              {property.stratum && <div><dt className="inline font-medium text-muted">Estrato:</dt> <dd className="inline">{property.stratum}</dd></div>}
-              {property.condition && <div><dt className="inline font-medium text-muted">Condición:</dt> <dd className="inline">{property.condition}</dd></div>}
-              {property.furnished && <div><dt className="inline font-medium text-muted">Amoblado:</dt> <dd className="inline">{property.furnished}</dd></div>}
-              {property.pets_allowed != null && (
-                <div><dt className="inline font-medium text-muted">Mascotas:</dt> <dd className="inline">{property.pets_allowed ? "Permitidas" : "No permitidas"}</dd></div>
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <h2 className="text-lg font-semibold text-primary-dark">Descripción y características</h2>
+            </CardHeader>
+            <CardBody className="space-y-4">
+              {property.description && (
+                <p className="whitespace-pre-line text-sm leading-relaxed text-foreground">
+                  {property.description}
+                </p>
               )}
-              {property.parking != null && <div><dt className="inline font-medium text-muted">Parqueaderos:</dt> <dd className="inline">{property.parking}</dd></div>}
-              {property.floor_area && <div><dt className="inline font-medium text-muted">Área piso:</dt> <dd className="inline">{property.floor_area} m²</dd></div>}
-              {property.available_from && <div><dt className="inline font-medium text-muted">Disponible desde:</dt> <dd className="inline">{property.available_from}</dd></div>}
-              {property.nearby_centers && <div className="sm:col-span-2"><dt className="inline font-medium text-muted">Centros cercanos:</dt> <dd className="inline">{property.nearby_centers}</dd></div>}
-            </dl>
-          </CardBody>
-        </Card>
+              <dl className="grid grid-cols-1 gap-3 border-t border-border pt-4 text-sm sm:grid-cols-2">
+                <div><dt className="inline font-medium text-muted">Máx. personas:</dt> <dd className="inline">{property.max_people}</dd></div>
+                <div><dt className="inline font-medium text-muted">Área:</dt> <dd className="inline">{property.area_sqm} m²</dd></div>
+                <div><dt className="inline font-medium text-muted">Modalidad:</dt> <dd className="inline">{property.rental_type}</dd></div>
+                <div>
+                  <dt className="inline font-medium text-muted">Máx. tiempo:</dt>{" "}
+                  <dd className="inline">{property.max_rental_days ? `${property.max_rental_days} días` : "Sin máximo"}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-muted">Estrato:</dt>{" "}
+                  <dd className="inline">{property.stratum != null ? `Estrato ${property.stratum}` : "No especificado"}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-muted">Parqueadero:</dt>{" "}
+                  <dd className="inline">{parkingSummary.detailLabel}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-muted">Administración:</dt>{" "}
+                  <dd className="inline">{adminSummary.detailLabel}</dd>
+                </div>
+                <div>
+                  <dt className="inline font-medium text-muted">Antigüedad (declarada):</dt>{" "}
+                  <dd className="inline">
+                    {ageLabel || "No especificada"}
+                    {property.construction_year ? ` · Año ${property.construction_year}` : ""}
+                    {property.approximate_age_years != null ? ` (~${property.approximate_age_years} años)` : ""}
+                  </dd>
+                </div>
+                {property.furnished && <div><dt className="inline font-medium text-muted">Amoblado:</dt> <dd className="inline">{property.furnished}</dd></div>}
+                {property.pets_allowed != null && (
+                  <div><dt className="inline font-medium text-muted">Mascotas:</dt> <dd className="inline">{property.pets_allowed ? "Permitidas" : "No permitidas"}</dd></div>
+                )}
+                {property.floor_area && <div><dt className="inline font-medium text-muted">Área piso:</dt> <dd className="inline">{property.floor_area} m²</dd></div>}
+                {property.available_from && <div><dt className="inline font-medium text-muted">Disponible desde:</dt> <dd className="inline">{property.available_from}</dd></div>}
+              </dl>
+              {ageLabel && (
+                <p className="text-xs text-muted">
+                  Nota: La clasificación de antigüedad y los años aproximados corresponden a información declarada por el propietario.
+                </p>
+              )}
+            </CardBody>
+          </Card>
+
+          {(nearbyPlaces.length > 0 || property.nearby_centers) && (
+            <Card>
+              <CardHeader>
+                <h2 className="text-lg font-semibold text-primary-dark">Cercanía a lugares de interés</h2>
+                <p className="text-xs text-muted">
+                  Información y distancias aproximadas declaradas por el propietario.
+                </p>
+              </CardHeader>
+              <CardBody className="space-y-3">
+                {nearbyPlaces.length > 0 && (
+                  <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {nearbyPlaces.map((place, idx) => (
+                      <li
+                        key={`${place.category}-${place.name}-${idx}`}
+                        className="flex flex-col gap-1 rounded-lg border border-border bg-surface-secondary/50 p-3 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <Badge color="blue">{getNearbyCategoryLabel(place.category)}</Badge>
+                          {place.distance_value != null && place.distance_unit && (
+                            <span className="text-xs font-medium text-muted">
+                              ~{place.distance_value} {place.distance_unit}
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-medium text-foreground">{place.name}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {property.nearby_centers && (
+                  <p className="text-sm text-muted">
+                    <span className="font-medium text-foreground">Referencia adicional: </span>
+                    {property.nearby_centers}
+                  </p>
+                )}
+              </CardBody>
+            </Card>
+          )}
+        </div>
 
         <div>
           <Card className="md:sticky md:top-24">
             <CardBody className="space-y-4">
-              <div>
+              <div className="space-y-2">
+                <p className="text-xs font-medium uppercase tracking-wide text-muted">Canon de arrendamiento</p>
                 <div className="text-2xl font-bold text-primary-dark">
                   ${new Intl.NumberFormat("es-CO").format(property.price)}
                   <span className="text-sm font-normal text-muted"> {priceSuffix}</span>
                 </div>
-                {property.includes_administration && (
-                  <p className="mt-0.5 text-xs text-muted">Incluye administración</p>
+
+                {adminSummary.mode === "included" && (
+                  <Badge color="green">Administración incluida en el canon</Badge>
                 )}
-                {!property.includes_administration && property.administration_fee && (
-                  <p className="mt-0.5 text-xs text-muted">
-                    + Administración: ${new Intl.NumberFormat("es-CO").format(property.administration_fee)}
+                {adminSummary.mode === "separate" && (
+                  <div className="rounded-lg border border-border bg-surface-secondary/60 p-2.5 text-xs space-y-1">
+                    <p className="font-medium text-foreground">Administración adicional (no incluida)</p>
+                    {adminSummary.fee != null ? (
+                      <>
+                        <p className="text-muted">
+                          Valor mensual: +${new Intl.NumberFormat("es-CO").format(adminSummary.fee)}
+                        </p>
+                        {adminSummary.estimatedMonthlyTotal != null && (
+                          <p className="border-t border-border pt-1 font-semibold text-primary-dark">
+                            Total mensual estimado: ${new Intl.NumberFormat("es-CO").format(adminSummary.estimatedMonthlyTotal)} /mes
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="text-muted">Valor mensual por confirmar con el propietario.</p>
+                    )}
+                  </div>
+                )}
+                {adminSummary.mode === "unspecified" && (
+                  <p className="text-xs text-muted">
+                    Administración: no especificada por el propietario.
                   </p>
                 )}
+
                 {property.discount_percent > 0 && (
-                  <div className="mt-2">
+                  <div className="pt-1">
                     <Badge color="red">Descuento {property.discount_percent}%</Badge>
                   </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 border-t border-border pt-3 text-xs text-muted">
+                {property.stratum != null && (
+                  <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+                    Estrato {property.stratum}
+                  </span>
+                )}
+                {parkingSummary.shortLabel && (
+                  <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+                    {parkingSummary.shortLabel}
+                  </span>
                 )}
               </div>
 

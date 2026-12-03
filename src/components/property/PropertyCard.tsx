@@ -6,6 +6,11 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Star } from "lucide-react";
 import { getCurrentAuthUser } from "@/modules/auth/repository";
+import {
+  formatAdministrationSummary,
+  formatParkingSummary,
+  getAgeCategoryLabel,
+} from "@/modules/properties/characteristics";
 import { toggleSavedPropertyRecord } from "@/modules/properties/repository";
 import type { Property } from "@/modules/properties/types";
 import { useToast } from "@/components/ui/Toast";
@@ -75,6 +80,9 @@ const PropertyCard = memo(function PropertyCard({
   const priceLabel = `${new Intl.NumberFormat("es-CO").format(property.price)} ${
     property.price_period === "mes" ? "/mes" : property.price_period === "dia" ? "/día" : "/hora"
   }`;
+  const adminSummary = formatAdministrationSummary(property);
+  const parkingSummary = formatParkingSummary(property);
+  const ageLabel = getAgeCategoryLabel(property.property_age_category);
 
   return (
     <div
@@ -114,18 +122,43 @@ const PropertyCard = memo(function PropertyCard({
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-lg font-semibold text-foreground">{property.name}</h3>
-          <span className="whitespace-nowrap text-sm font-bold text-primary">
-            {property.discount_percent > 0 && (
-              <span className="mr-1 text-xs text-muted line-through">
-                {new Intl.NumberFormat("es-CO").format(Math.round(property.price / (1 - property.discount_percent / 100)))}
-              </span>
+          <div className="text-right">
+            <span className="whitespace-nowrap text-sm font-bold text-primary">
+              {property.discount_percent > 0 && (
+                <span className="mr-1 text-xs text-muted line-through">
+                  {new Intl.NumberFormat("es-CO").format(Math.round(property.price / (1 - property.discount_percent / 100)))}
+                </span>
+              )}
+              {priceLabel}
+            </span>
+            {adminSummary.shortBadge && (
+              <p className="text-[11px] font-medium text-muted">{adminSummary.shortBadge}</p>
             )}
-            {priceLabel}
-          </span>
+          </div>
         </div>
         <p className="mt-1 line-clamp-2 text-sm text-muted">{property.description}</p>
+        <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px] text-muted">
+          <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+            {property.area_sqm} m²
+          </span>
+          {property.stratum != null && (
+            <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+              Estrato {property.stratum}
+            </span>
+          )}
+          {parkingSummary.shortLabel && (
+            <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+              {parkingSummary.shortLabel}
+            </span>
+          )}
+          {ageLabel && (
+            <span className="rounded-md border border-border bg-surface-secondary px-2 py-0.5">
+              {ageLabel}
+            </span>
+          )}
+        </div>
         <div className="mt-2 flex items-center justify-between text-xs text-muted">
-          <span>{property.area_sqm} m²</span>
+          <span>{property.type}</span>
           <span>{property.location}</span>
         </div>
         <Link

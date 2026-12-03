@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAuth } from "@/lib/auth/server-guard";
-import { propertySchema } from "@/modules/properties/schemas";
+import { propertyCharacteristicsServerSchema, propertySchema } from "@/modules/properties/schemas";
 
-const createPropertyPayloadSchema = propertySchema.extend({
-  price_period: z.enum(["mes", "dia", "hora"]).default("mes"),
-  address: z.string().nullable().optional(),
-  latitude: z.number().nullable().optional(),
-  longitude: z.number().nullable().optional(),
-  contact_phone: z.string().nullable().optional(),
-  status: z.enum(["draft", "published"]).optional(),
-});
+const createPropertyPayloadSchema = propertySchema
+  .extend({
+    price_period: z.enum(["mes", "dia", "hora"]).default("mes"),
+    address: z.string().nullable().optional(),
+    latitude: z.number().nullable().optional(),
+    longitude: z.number().nullable().optional(),
+    contact_phone: z.string().nullable().optional(),
+    status: z.enum(["draft", "published"]).optional(),
+  })
+  .and(propertyCharacteristicsServerSchema);
 
 export async function POST(request: Request) {
   const auth = await requireApiAuth(["owner", "admin"]);
@@ -37,23 +39,35 @@ export async function POST(request: Request) {
     );
   }
 
+  const d = parsed.data;
   const { data: created, error } = await supabase
     .from("properties")
     .insert({
       owner_id: user.id,
-      name: parsed.data.name,
-      type: parsed.data.type,
-      max_people: parsed.data.max_people,
-      area_sqm: parsed.data.area_sqm,
-      location: parsed.data.location,
-      description: parsed.data.description || null,
-      rental_type: parsed.data.rental_type,
-      price: parsed.data.price,
-      price_period: parsed.data.price_period,
-      address: parsed.data.address || null,
-      latitude: parsed.data.latitude ?? null,
-      longitude: parsed.data.longitude ?? null,
-      contact_phone: parsed.data.contact_phone || null,
+      name: d.name,
+      type: d.type,
+      max_people: d.max_people,
+      area_sqm: d.area_sqm,
+      location: d.location,
+      description: d.description || null,
+      rental_type: d.rental_type,
+      price: d.price,
+      price_period: d.price_period,
+      address: d.address || null,
+      latitude: d.latitude ?? null,
+      longitude: d.longitude ?? null,
+      contact_phone: d.contact_phone || null,
+      includes_administration: d.includes_administration ?? null,
+      administration_fee: d.includes_administration === false ? (d.administration_fee ?? null) : null,
+      has_parking: d.has_parking ?? null,
+      parking: d.has_parking === true ? (d.parking ?? 1) : d.has_parking === false ? 0 : null,
+      parking_type: d.has_parking === true ? (d.parking_type ?? null) : null,
+      stratum: d.stratum ?? null,
+      property_age_category: d.property_age_category ?? null,
+      construction_year: d.construction_year ?? null,
+      approximate_age_years: d.approximate_age_years ?? null,
+      nearby_centers: d.nearby_centers || null,
+      nearby_places: d.nearby_places ?? null,
       status: "draft",
     })
     .select("*")

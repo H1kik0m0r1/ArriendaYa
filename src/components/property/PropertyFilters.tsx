@@ -1,6 +1,7 @@
 "use client";
 import { Minus, Plus, RotateCcw, Search } from "lucide-react";
-import { PROPERTY_TYPES, RENTAL_TYPES } from "@/lib/constants";
+import { PROPERTY_AGE_CATEGORIES, PROPERTY_TYPES, RENTAL_TYPES, STRATUM_OPTIONS } from "@/lib/constants";
+import type { PropertyAgeCategory } from "@/modules/properties/types";
 import Button from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import Input from "@/components/ui/Input";
@@ -95,6 +96,14 @@ export default function PropertyFilters({
   setPetsAllowed,
   furnished = "",
   setFurnished,
+  parkingFilter = "",
+  setParkingFilter,
+  administrationFilter = "",
+  setAdministrationFilter,
+  stratum = "",
+  setStratum,
+  ageCategory = "",
+  setAgeCategory,
   sort = "recent",
   setSort,
 }: {
@@ -112,11 +121,30 @@ export default function PropertyFilters({
   setPetsAllowed?: (v: boolean) => void;
   furnished?: string;
   setFurnished?: (v: string) => void;
+  parkingFilter?: "" | "with" | "without";
+  setParkingFilter?: (v: "" | "with" | "without") => void;
+  administrationFilter?: "" | "included" | "separate";
+  setAdministrationFilter?: (v: "" | "included" | "separate") => void;
+  stratum?: string;
+  setStratum?: (v: string) => void;
+  ageCategory?: "" | PropertyAgeCategory;
+  setAgeCategory?: (v: "" | PropertyAgeCategory) => void;
   sort?: "recent" | "price_asc" | "price_desc";
   setSort?: (v: "recent" | "price_asc" | "price_desc") => void;
 }) {
   const hasFilters = Boolean(
-    q || type || priceMin || priceMax || rentalType || petsAllowed || furnished || sort !== "recent"
+    q ||
+      type ||
+      priceMin ||
+      priceMax ||
+      rentalType ||
+      petsAllowed ||
+      furnished ||
+      parkingFilter ||
+      administrationFilter ||
+      stratum ||
+      ageCategory ||
+      sort !== "recent"
   );
 
   const resetFilters = () => {
@@ -127,6 +155,10 @@ export default function PropertyFilters({
     setRentalType?.("");
     setPetsAllowed?.(false);
     setFurnished?.("");
+    setParkingFilter?.("");
+    setAdministrationFilter?.("");
+    setStratum?.("");
+    setAgeCategory?.("");
     setSort?.("recent");
   };
 
@@ -186,7 +218,14 @@ export default function PropertyFilters({
           </div>
         </div>
 
-        {(setRentalType || setFurnished || setSort || setPetsAllowed) && (
+        {(setRentalType ||
+          setFurnished ||
+          setSort ||
+          setPetsAllowed ||
+          setParkingFilter ||
+          setAdministrationFilter ||
+          setStratum ||
+          setAgeCategory) && (
           <div className="grid grid-cols-1 gap-3 border-t border-border/70 pt-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
             {setRentalType && (
               <div className="lg:col-span-3">
@@ -212,6 +251,62 @@ export default function PropertyFilters({
                     { value: "amoblado", label: "Amoblado" },
                     { value: "semi", label: "Semi-amoblado" },
                     { value: "sin amoblar", label: "Sin amoblar" },
+                  ]}
+                />
+              </div>
+            )}
+            {setParkingFilter && (
+              <div className="lg:col-span-3">
+                <Select
+                  label="Parqueadero"
+                  value={parkingFilter}
+                  onChange={(e) => setParkingFilter(e.target.value as "" | "with" | "without")}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    { value: "with", label: "Con parqueadero" },
+                    { value: "without", label: "Sin parqueadero" },
+                  ]}
+                />
+              </div>
+            )}
+            {setAdministrationFilter && (
+              <div className="lg:col-span-3">
+                <Select
+                  label="Administración"
+                  value={administrationFilter}
+                  onChange={(e) =>
+                    setAdministrationFilter(e.target.value as "" | "included" | "separate")
+                  }
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    { value: "included", label: "Incluida en el canon" },
+                    { value: "separate", label: "Pago separado" },
+                  ]}
+                />
+              </div>
+            )}
+            {setStratum && (
+              <div className="lg:col-span-3">
+                <Select
+                  label="Estrato"
+                  value={stratum}
+                  onChange={(e) => setStratum(e.target.value)}
+                  options={[
+                    { value: "", label: "Todos" },
+                    ...STRATUM_OPTIONS.map((n) => ({ value: String(n), label: `Estrato ${n}` })),
+                  ]}
+                />
+              </div>
+            )}
+            {setAgeCategory && (
+              <div className="lg:col-span-3">
+                <Select
+                  label="Antigüedad"
+                  value={ageCategory}
+                  onChange={(e) => setAgeCategory(e.target.value as "" | PropertyAgeCategory)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...PROPERTY_AGE_CATEGORIES.map((a) => ({ value: a.value, label: a.label })),
                   ]}
                 />
               </div>

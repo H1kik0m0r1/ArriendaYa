@@ -40,12 +40,32 @@ export async function POST(request: Request) {
 
   const segments = path.split("/");
   const isAdmin = profile.role === "admin";
+  const dbReader = isAdmin ? (createAdminClient() ?? supabase) : supabase;
   let authorized = false;
 
   if (bucket === "request-documents") {
-    if (segments.length === 3 && UUID_REGEX.test(segments[0]) && UUID_REGEX.test(segments[1])) {
+    if (
+      segments.length === 4 &&
+      UUID_REGEX.test(segments[0]) &&
+      UUID_REGEX.test(segments[1]) &&
+      segments[2] === "signature" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i.test(segments[3])
+    ) {
+      const { data: reqRow } = await dbReader
+        .from("rental_requests")
+        .select("id, tenant_id, applicant_signature_url, property:properties(owner_id)")
+        .eq("id", segments[0])
+        .maybeSingle();
+      const ownerId = (reqRow?.property as { owner_id?: string } | null)?.owner_id;
+      authorized = Boolean(
+        reqRow &&
+          reqRow.tenant_id === segments[1] &&
+          reqRow.applicant_signature_url === path &&
+          (isAdmin || reqRow.tenant_id === user.id || ownerId === user.id)
+      );
+    } else if (segments.length === 3 && UUID_REGEX.test(segments[0]) && UUID_REGEX.test(segments[1])) {
       // Soportar ruta canonica {request_id}/{tenant_id}/{file} y heredada {tenant_id}/{request_id}/{file}
-      const { data: canonicalRow } = await supabase
+      const { data: canonicalRow } = await dbReader
         .from("rental_requests")
         .select("id, tenant_id, property:properties(owner_id)")
         .eq("id", segments[0])
@@ -54,7 +74,7 @@ export async function POST(request: Request) {
       const reqRow =
         canonicalRow ||
         (
-          await supabase
+          await dbReader
             .from("rental_requests")
             .select("id, tenant_id, property:properties(owner_id)")
             .eq("id", segments[1])
@@ -70,7 +90,7 @@ export async function POST(request: Request) {
         );
       }
     } else if (segments.length === 2 && UUID_REGEX.test(segments[0])) {
-      const { data: reqRow } = await supabase
+      const { data: reqRow } = await dbReader
         .from("rental_requests")
         .select("id, tenant_id, property:properties(owner_id)")
         .eq("id", segments[0])

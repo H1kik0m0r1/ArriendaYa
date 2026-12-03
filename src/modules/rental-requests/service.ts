@@ -5,10 +5,13 @@ import { validateFile } from "@/lib/utils";
 import { apiJsonFetch, errResult, okResult, type ServiceResult } from "@/modules/shared/service-result";
 import { uploadPrivateFile } from "@/modules/shared/upload-client";
 import type { Property } from "@/modules/properties/types";
-import type { RequestDocsFormValues } from "./schemas";
+import type { CreateRentalRequestPayload, RequestDocsFormValues } from "./schemas";
 import type { RentalRequest } from "./types";
 
-export async function createRentalRequest(propertyId: string, ownerId: string): Promise<ServiceResult<true>> {
+export async function createRentalRequest(
+  payload: CreateRentalRequestPayload,
+  ownerId: string
+): Promise<ServiceResult<{ id?: string }>> {
   const supabase = createClient();
   const {
     data: { user },
@@ -20,28 +23,44 @@ export async function createRentalRequest(propertyId: string, ownerId: string): 
     const { data: active } = await supabase
       .from("rental_requests")
       .select("id, status")
-      .eq("property_id", propertyId)
+      .eq("property_id", payload.propertyId)
       .eq("tenant_id", user.id)
       .in("status", ["pending", "first_accepted", "docs_submitted", "returned", "accepted"]);
     if (active && active.length > 0) {
       return errResult("Ya tienes una solicitud activa para esta propiedad.");
     }
-    const { error } = await supabase.from("rental_requests").insert({
-      property_id: propertyId,
-      tenant_id: user.id,
-      status: "pending",
-    });
+    const { data: created, error } = await supabase
+      .from("rental_requests")
+      .insert({
+        property_id: payload.propertyId,
+        tenant_id: user.id,
+        status: "pending",
+        applicant_full_name: payload.applicantFullName,
+        applicant_phone: payload.applicantPhone,
+        rental_reason: payload.rentalReason,
+        household_size: payload.householdSize,
+        has_children: payload.hasChildren,
+        children_count: payload.hasChildren ? payload.childrenCount : 0,
+        has_pets: payload.hasPets,
+        pets_type: payload.hasPets ? payload.petsType || null : null,
+        pets_count: payload.hasPets ? payload.petsCount : 0,
+        additional_info: payload.additionalInfo || null,
+        truth_declaration_accepted: true,
+        applicant_signature_url: payload.signatureDataUrl,
+      })
+      .select("id")
+      .single();
     if (error) return errResult(error.message);
-    return okResult(true);
+    return okResult({ id: (created as { id?: string } | null)?.id });
   }
 
-  const res = await apiJsonFetch("/api/requests", {
+  const res = await apiJsonFetch<{ request?: { id?: string } }>("/api/requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ propertyId }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) return res;
-  return okResult(true);
+  return okResult({ id: res.data.request?.id });
 }
 
 export async function executeRequestTransition(

@@ -30,6 +30,24 @@ export interface PropertyImage {
   label?: string;
 }
 
+export type ParkingType = "privado" | "cubierto" | "descubierto" | "compartido";
+export type PropertyAgeCategory = "nuevo" | "usado_reciente" | "antiguo";
+export type NearbyPlaceCategory =
+  | "mall"
+  | "school"
+  | "university"
+  | "medical"
+  | "supermarket"
+  | "park"
+  | "transit";
+
+export interface NearbyPlaceItem {
+  category: NearbyPlaceCategory;
+  name: string;
+  distance_value?: number | null;
+  distance_unit?: "m" | "km" | null;
+}
+
 export interface Property {
   id: string;
   owner_id: string;
@@ -51,11 +69,17 @@ export interface Property {
   longitude: number | null;
   includes_administration?: boolean | null;
   administration_fee?: number | null;
+  has_parking?: boolean | null;
   parking?: number | null;
+  parking_type?: ParkingType | null;
   floor_area?: number | null;
   condition?: "nueva" | "usada" | null;
+  property_age_category?: PropertyAgeCategory | null;
+  construction_year?: number | null;
+  approximate_age_years?: number | null;
   stratum?: number | null;
   nearby_centers?: string | null;
+  nearby_places?: NearbyPlaceItem[] | null;
   available_from?: string | null;
   requires_cosigner?: boolean | null;
   deposit_months?: number | null;
@@ -89,6 +113,10 @@ export interface PropertyFilters {
   rentalType?: string;
   petsAllowed?: boolean;
   furnished?: string;
+  parkingFilter?: "" | "with" | "without";
+  administrationFilter?: "" | "included" | "separate";
+  stratum?: string;
+  ageCategory?: "" | PropertyAgeCategory;
   sort?: "recent" | "price_asc" | "price_desc";
   page?: number;
   pageSize?: number;

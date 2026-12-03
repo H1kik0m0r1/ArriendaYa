@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PRICE_PERIODS, PROPERTY_TYPES, RENTAL_TYPES } from "@/lib/constants";
+import { getCharacteristicsFormDefaults } from "@/modules/properties/characteristics";
 import { getPropertyById } from "@/modules/properties/repository";
 import { propertyEditSchema, type PropertyEditValues } from "@/modules/properties/schemas";
 import {
@@ -14,6 +15,7 @@ import {
   uploadOwnerPropertyImage,
 } from "@/modules/properties/service";
 import type { PropertyImage } from "@/modules/properties/types";
+import PropertyCharacteristicsFields from "@/components/property/PropertyCharacteristicsFields";
 import Alert from "@/components/ui/Alert";
 import Button from "@/components/ui/Button";
 import ConfirmModal from "@/components/ui/ConfirmModal";
@@ -71,13 +73,8 @@ export default function EditPropertyPage() {
       discount_percent: "0",
       discount_until: "",
       address: "",
-      includes_administration: false,
-      administration_fee: "",
-      parking: "",
       floor_area: "",
       condition: "usada",
-      stratum: "",
-      nearby_centers: "",
       available_from: "",
       requires_cosigner: false,
       deposit_months: "",
@@ -88,6 +85,7 @@ export default function EditPropertyPage() {
       for_new: false,
       video_url: "",
       whatsapp_contact: "",
+      ...getCharacteristicsFormDefaults(),
     },
   });
 
@@ -107,13 +105,8 @@ export default function EditPropertyPage() {
           area_sqm: String(data.area_sqm),
           location: data.location,
           address: data.address || "",
-          includes_administration: data.includes_administration ?? false,
-          administration_fee: data.administration_fee != null ? String(data.administration_fee) : "",
-          parking: data.parking != null ? String(data.parking) : "",
           floor_area: data.floor_area != null ? String(data.floor_area) : "",
           condition: data.condition || "usada",
-          stratum: data.stratum != null ? String(data.stratum) : "",
-          nearby_centers: data.nearby_centers || "",
           available_from: data.available_from || "",
           requires_cosigner: data.requires_cosigner ?? false,
           deposit_months: data.deposit_months != null ? String(data.deposit_months) : "",
@@ -135,6 +128,7 @@ export default function EditPropertyPage() {
           contact_social: data.contact_social || "",
           discount_percent: String(data.discount_percent || 0),
           discount_until: data.discount_until ? data.discount_until.slice(0, 10) : "",
+          ...getCharacteristicsFormDefaults(data),
         });
       }
       setLoading(false);
@@ -195,7 +189,7 @@ export default function EditPropertyPage() {
   };
 
   const onDeletePhoto = async (imageId: string) => {
-    if (propertyStatus === "published" && images.length >= 4 && images.length - 1 < 4) {
+    if (propertyStatus === "published" && images.length - 1 < 4) {
       toast.show("Un inmueble publicado debe conservar al menos 4 fotografías.", "error");
       return;
     }
@@ -335,22 +329,16 @@ export default function EditPropertyPage() {
             setLongitude(lng);
           }}
         />
-        <div className="rounded-2xl border border-border bg-card p-4">
-          <h3 className="mb-3 font-semibold text-foreground">Características adicionales</h3>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" {...register("includes_administration")} /> Incluye administración
-            </label>
-            <Input label="Valor administración" inputMode="numeric" {...numericField("administration_fee")} />
-            <Input label="Parqueaderos" inputMode="numeric" {...numericField("parking")} />
+        <div className="space-y-4 rounded-2xl border border-border bg-card p-4">
+          <h3 className="font-semibold text-foreground">Características y servicios</h3>
+          <PropertyCharacteristicsFields
+            register={register}
+            control={control}
+            setValue={setValue}
+            errors={errors}
+          />
+          <div className="grid grid-cols-1 gap-4 border-t border-border pt-4 sm:grid-cols-2">
             <Input label="Área del piso (m²)" inputMode="numeric" {...numericField("floor_area")} />
-            <Select
-              label="Condición"
-              options={[{ value: "nueva", label: "Para estrenar" }, { value: "usada", label: "Usada" }]}
-              {...register("condition")}
-            />
-            <Input label="Estrato" inputMode="numeric" {...numericField("stratum")} />
-            <Input label="Centros comerciales cercanos" {...register("nearby_centers")} />
             <Input label="Disponible desde" type="date" {...register("available_from")} />
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" {...register("requires_cosigner")} /> Requiere codeudor
@@ -369,9 +357,6 @@ export default function EditPropertyPage() {
             />
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" {...register("pets_allowed")} /> Mascotas permitidas
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" {...register("for_new")} /> Para estrenar
             </label>
             <Input
               label="Video / recorrido (URL)"

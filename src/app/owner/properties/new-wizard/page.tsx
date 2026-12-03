@@ -7,8 +7,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Camera, CheckCircle2, Trash2 } from "lucide-react";
 import { PRICE_PERIODS, PROPERTY_TYPES, RENTAL_TYPES } from "@/lib/constants";
 import { validateFile } from "@/lib/utils";
+import { getCharacteristicsFormDefaults } from "@/modules/properties/characteristics";
 import { propertyWizardSchema, type PropertyWizardValues } from "@/modules/properties/schemas";
 import { MIN_PROPERTY_PHOTOS, publishPropertyFromWizard } from "@/modules/properties/service";
+import PropertyCharacteristicsFields from "@/components/property/PropertyCharacteristicsFields";
 import Alert from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody } from "@/components/ui/Card";
@@ -45,6 +47,7 @@ export default function NewPropertyWizardPage() {
     register,
     handleSubmit,
     setValue,
+    control,
     formState: { errors },
   } = useForm<PropertyWizardValues>({
     resolver: zodResolver(propertyWizardSchema),
@@ -61,6 +64,7 @@ export default function NewPropertyWizardPage() {
       price_period: "mes",
       address: "",
       contact_phone: "",
+      ...getCharacteristicsFormDefaults(),
     },
   });
 
@@ -157,9 +161,9 @@ export default function NewPropertyWizardPage() {
       ),
     },
     {
-      title: "Características y descripción",
+      title: "Características y condiciones",
       content: (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <Textarea label="Descripción" rows={4} error={errors.description?.message} {...register("description")} />
           <Input
             label="Metros cuadrados"
@@ -168,6 +172,13 @@ export default function NewPropertyWizardPage() {
             error={errors.area_sqm?.message}
             {...areaField}
             onChange={(e) => setValue("area_sqm", e.target.value.replace(/\D/g, ""), { shouldValidate: true })}
+          />
+          <PropertyCharacteristicsFields
+            register={register}
+            control={control}
+            setValue={setValue}
+            errors={errors}
+            mode="economic-and-specs"
           />
         </div>
       ),
@@ -178,7 +189,7 @@ export default function NewPropertyWizardPage() {
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
-              label="Precio"
+              label="Canon de arrendamiento"
               inputMode="numeric"
               required
               error={errors.price?.message}
@@ -290,9 +301,16 @@ export default function NewPropertyWizardPage() {
       ),
     },
     {
-      title: "Contacto y revisión",
+      title: "Cercanías, contacto y revisión",
       content: (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
+          <PropertyCharacteristicsFields
+            register={register}
+            control={control}
+            setValue={setValue}
+            errors={errors}
+            mode="nearby-only"
+          />
           <Input
             label="Teléfono de contacto"
             placeholder="10 dígitos"

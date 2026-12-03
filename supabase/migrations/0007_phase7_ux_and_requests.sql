@@ -17,8 +17,11 @@ create table if not exists public.platform_settings (
 
 alter table public.platform_settings enable row level security;
 
-revoke all on public.platform_settings from anon;
-revoke insert, update, delete on public.platform_settings from authenticated;
+-- Lectura limitada a administradores autenticados (o servidor con service_role).
+-- Toda escritura sobre platform_settings se realiza exclusivamente desde rutas del servidor con service_role.
+revoke all on public.platform_settings from public, anon, authenticated;
+grant select on public.platform_settings to authenticated;
+grant all on public.platform_settings to service_role;
 
 drop policy if exists "platform_settings public read" on public.platform_settings;
 drop policy if exists "platform_settings admin read" on public.platform_settings;
@@ -28,12 +31,6 @@ create policy "platform_settings admin read"
   on public.platform_settings
   for select
   using (public.is_admin());
-
-create policy "platform_settings admin write"
-  on public.platform_settings
-  for all
-  using (public.is_admin())
-  with check (public.is_admin());
 
 create or replace function public.touch_platform_settings_updated_at()
 returns trigger
@@ -176,6 +173,56 @@ end $$;
 create index if not exists idx_rental_requests_status_deadlines
   on public.rental_requests(status, first_deadline, second_deadline);
 
+-- Reemplaza "requests participants" (FOR ALL en 0001) para evitar que propietarios puedan
+-- satisfacer WITH CHECK en INSERT de rental_requests a nombre de terceros incluso a nivel RLS.
+drop policy if exists "requests participants" on public.rental_requests;
+drop policy if exists "requests participants select" on public.rental_requests;
+drop policy if exists "requests tenant insert" on public.rental_requests;
+drop policy if exists "requests participants update" on public.rental_requests;
+
+create policy "requests participants select"
+  on public.rental_requests
+  for select
+  using (
+    public.is_admin()
+    or tenant_id = auth.uid()
+    or exists (
+      select 1
+      from public.properties p
+      where p.id = property_id
+        and p.owner_id = auth.uid()
+    )
+  );
+
+create policy "requests tenant insert"
+  on public.rental_requests
+  for insert
+  with check (tenant_id = auth.uid());
+
+create policy "requests participants update"
+  on public.rental_requests
+  for update
+  using (
+    public.is_admin()
+    or tenant_id = auth.uid()
+    or exists (
+      select 1
+      from public.properties p
+      where p.id = property_id
+        and p.owner_id = auth.uid()
+    )
+  )
+  with check (
+    public.is_admin()
+    or tenant_id = auth.uid()
+    or exists (
+      select 1
+      from public.properties p
+      where p.id = property_id
+        and p.owner_id = auth.uid()
+    )
+  );
+
 -- Valida formulario obligatorio, firma privada existente en request-documents y plazo inicial (120h)
 create or replace function public.handle_rental_request_insert()
 returns trigger
@@ -300,7 +347,6 @@ declare
   v_cfg jsonb;
   v_filter2_docs_hours int;
   v_filter2_decision_hours int;
-  v_trusted_actor_id uuid;
   v_effective_uid uuid;
 begin
   -- Bloquear modificacion directa de metadata interna por cualquier usuario normal
@@ -346,31 +392,43 @@ begin
   end if;
 
   -- 2. Vencimiento automatico y recordatorios desde process_request_deadlines()
+  -- Bloquea cualquier cambio fuera de status, rejection_reason automatico, banderas de recordatorio y updated_at.
   if auth.uid() is null
+     and (current_setting('role', true) = 'service_role' or session_user in ('postgres', 'supabase_admin'))
      and nullif(current_setting('arriendaya.internal_deadline_job', true), '') = 'active'
+     and new.labor_profile is not distinct from old.labor_profile
+     and new.has_cosigner is not distinct from old.has_cosigner
+     and new.cosigner_requires_property is not distinct from old.cosigner_requires_property
+     and new.desired_duration_value is not distinct from old.desired_duration_value
+     and new.desired_duration_unit is not distinct from old.desired_duration_unit
      and new.first_deadline is not distinct from old.first_deadline
      and new.second_deadline is not distinct from old.second_deadline
      and new.first_decision_at is not distinct from old.first_decision_at
+     and new.return_message is not distinct from old.return_message
      and new.cancelled_by_role is not distinct from old.cancelled_by_role
      and (
        (
          new.status = 'expired'
          and new.first_reminder_sent is not distinct from old.first_reminder_sent
          and new.second_reminder_sent is not distinct from old.second_reminder_sent
-         and new.return_message is not distinct from old.return_message
          and (
-           (old.status = 'pending' and old.first_deadline is not null and old.first_deadline <= now())
+           (
+             old.status = 'pending'
+             and old.first_deadline is not null
+             and old.first_deadline <= now()
+             and new.rejection_reason is not distinct from coalesce(old.rejection_reason, 'Vencida automaticamente por cumplimiento del plazo de Filtro 1')
+           )
            or (
              old.status in ('first_accepted', 'docs_submitted', 'returned')
              and old.second_deadline is not null
              and old.second_deadline <= now()
+             and new.rejection_reason is not distinct from coalesce(old.rejection_reason, 'Vencida automaticamente por cumplimiento del plazo de Filtro 2')
            )
          )
        )
        or (
          new.status is not distinct from old.status
          and new.rejection_reason is not distinct from old.rejection_reason
-         and new.return_message is not distinct from old.return_message
          and (
            (old.status = 'pending' and old.first_reminder_sent = false and new.first_reminder_sent = true and new.second_reminder_sent is not distinct from old.second_reminder_sent)
            or (
@@ -386,10 +444,16 @@ begin
     return new;
   end if;
 
-  -- 3. Rollback compensatorio limitado de second_accept (solo service_role cuando falla creacion de contrato)
+  -- 3. Rollback compensatorio limitado de second_accept (autorizado exclusivamente por RPC rollback_second_accept en misma transaccion)
   if current_setting('role', true) = 'service_role'
+     and nullif(current_setting('arriendaya.internal_second_accept_rollback', true), '') = old.id::text
      and old.status = 'accepted'
      and new.status in ('docs_submitted', 'returned')
+     and new.labor_profile is not distinct from old.labor_profile
+     and new.has_cosigner is not distinct from old.has_cosigner
+     and new.cosigner_requires_property is not distinct from old.cosigner_requires_property
+     and new.desired_duration_value is not distinct from old.desired_duration_value
+     and new.desired_duration_unit is not distinct from old.desired_duration_unit
      and new.first_deadline is not distinct from old.first_deadline
      and new.second_deadline is not distinct from old.second_deadline
      and new.first_decision_at is not distinct from old.first_decision_at
@@ -405,7 +469,7 @@ begin
     return new;
   end if;
 
-  -- 4. Operaciones administrativas excepcionales (sesion admin verificada o service_role auditado en activity_log)
+  -- 4. Operaciones administrativas excepcionales (sesion admin verificada o RPC admin_override_rental_request en misma transaccion)
   v_is_admin := public.is_admin();
   if v_is_admin
      or (
@@ -426,15 +490,8 @@ begin
     return new;
   end if;
 
-  -- Resolver actor autenticado: auth.uid() directo o trusted_actor_id verificado exclusivamente bajo service_role
-  if current_setting('role', true) = 'service_role'
-     and nullif(current_setting('arriendaya.trusted_actor_id', true), '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then
-    v_trusted_actor_id := (current_setting('arriendaya.trusted_actor_id', true))::uuid;
-  else
-    v_trusted_actor_id := null;
-  end if;
-
-  v_effective_uid := coalesce(auth.uid(), v_trusted_actor_id);
+  -- Las transiciones normales de inquilino/propietario se ejecutan siempre con sesion JWT autenticada (auth.uid()).
+  v_effective_uid := auth.uid();
   if v_effective_uid is null then
     raise exception 'No autorizado para modificar esta solicitud sin actor autenticado';
   end if;
@@ -586,8 +643,335 @@ begin
 end;
 $$;
 
+-- RPC transaccional unica autorizada para revertir second_accept cuando falla la creacion del contrato.
+-- Establece arriendaya.internal_second_accept_rollback dentro de la misma transaccion del UPDATE.
+create or replace function public.rollback_second_accept(
+  p_request_id uuid,
+  p_previous_status public.request_status,
+  p_actor_id uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_req record;
+  v_actor_valid boolean := false;
+begin
+  if current_setting('role', true) <> 'service_role' then
+    raise exception 'Solo el servidor autorizado puede ejecutar rollback_second_accept';
+  end if;
+
+  if p_previous_status not in ('docs_submitted', 'returned') then
+    raise exception 'Estado previo invalido para revertir second_accept: %', p_previous_status;
+  end if;
+
+  select r.id, r.status, p.owner_id
+    into v_req
+  from public.rental_requests r
+  join public.properties p on p.id = r.property_id
+  where r.id = p_request_id
+  for update of r;
+
+  if not found then
+    raise exception 'Solicitud no encontrada para rollback';
+  end if;
+
+  select (
+    p_actor_id = v_req.owner_id
+    or exists (
+      select 1
+      from public.profiles adm
+      where adm.id = p_actor_id
+        and adm.role::text = 'admin'
+        and adm.suspended_at is null
+    )
+  ) into v_actor_valid;
+
+  if not coalesce(v_actor_valid, false) then
+    raise exception 'Actor no autorizado para revertir second_accept';
+  end if;
+
+  if v_req.status <> 'accepted' then
+    return false;
+  end if;
+
+  if exists (select 1 from public.contracts c where c.request_id = p_request_id) then
+    raise exception 'No se puede revertir una solicitud que ya posee un contrato asociado';
+  end if;
+
+  perform set_config('arriendaya.internal_second_accept_rollback', p_request_id::text, true);
+
+  update public.rental_requests
+  set status = p_previous_status
+  where id = p_request_id
+    and status = 'accepted';
+
+  perform set_config('arriendaya.internal_second_accept_rollback', '', true);
+  return found;
+end;
+$$;
+
+revoke all on function public.rollback_second_accept(uuid, public.request_status, uuid) from public, anon, authenticated;
+grant execute on function public.rollback_second_accept(uuid, public.request_status, uuid) to service_role;
+
+-- RPC transaccional unica para overrides administrativos via service_role.
+-- Garantiza que arriendaya.admin_override_actor_id se establezca y consuma en la misma transaccion.
+create or replace function public.admin_override_rental_request(
+  p_request_id uuid,
+  p_admin_id uuid,
+  p_next_status public.request_status,
+  p_reason text default null
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if current_setting('role', true) <> 'service_role' then
+    raise exception 'Solo el servidor autorizado puede ejecutar admin_override_rental_request';
+  end if;
+
+  if not exists (
+    select 1
+    from public.profiles adm
+    where adm.id = p_admin_id
+      and adm.role::text = 'admin'
+      and adm.suspended_at is null
+  ) then
+    raise exception 'Administrador invalido o suspendido';
+  end if;
+
+  perform set_config('arriendaya.admin_override_actor_id', p_admin_id::text, true);
+
+  update public.rental_requests
+  set status = p_next_status,
+      rejection_reason = case
+        when p_next_status = 'rejected' and nullif(trim(coalesce(p_reason, '')), '') is not null
+          then trim(p_reason)
+        else rejection_reason
+      end,
+      cancelled_by_role = case
+        when p_next_status = 'rejected' then 'admin'
+        else cancelled_by_role
+      end
+  where id = p_request_id;
+
+  perform set_config('arriendaya.admin_override_actor_id', '', true);
+  return found;
+end;
+$$;
+
+revoke all on function public.admin_override_rental_request(uuid, uuid, public.request_status, text) from public, anon, authenticated;
+grant execute on function public.admin_override_rental_request(uuid, uuid, public.request_status, text) to service_role;
+
+-- Actualiza protect_signed_contracts() de 0004 (trg_protect_signed_contracts ya apunta a ella)
+-- para exigir que toda activacion de contrato con request_id asociado encuentre la solicitud en estado 'accepted'
+-- incluso bajo service_role/admin, impidiendo activar contratos ligados a docs_submitted, returned u otros estados.
+create or replace function public.protect_signed_contracts()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_has_any_sig boolean;
+  v_is_valid_renewal boolean;
+  v_is_activating boolean;
+  v_req record;
+begin
+  v_is_activating := (
+    old.status = 'pending_signatures'
+    and (
+      new.status = 'active'
+      or (new.owner_signature_url is not null and new.tenant_signature_url is not null)
+    )
+  );
+
+  if v_is_activating and new.request_id is not null then
+    select r.id, r.property_id, r.tenant_id, r.status
+      into v_req
+    from public.rental_requests r
+    where r.id = new.request_id
+    for update of r;
+
+    if not found then
+      raise exception 'No se puede activar el contrato: solicitud asociada no encontrada';
+    end if;
+    if v_req.property_id <> new.property_id or v_req.tenant_id <> new.tenant_id then
+      raise exception 'La solicitud asociada no corresponde al inmueble o inquilino del contrato';
+    end if;
+    if v_req.status <> 'accepted' then
+      raise exception 'No se puede activar el contrato porque la solicitud asociada esta en estado (%) y debe estar en accepted', v_req.status;
+    end if;
+  end if;
+
+  if current_setting('role', true) = 'service_role' or public.is_admin() then
+    new.updated_at := now();
+    return new;
+  end if;
+
+  if new.owner_id is distinct from old.owner_id
+     or new.tenant_id is distinct from old.tenant_id
+     or new.property_id is distinct from old.property_id
+     or new.request_id is distinct from old.request_id then
+    raise exception 'No es posible modificar las partes ni el inmueble de un contrato';
+  end if;
+
+  v_has_any_sig := (old.owner_signature_url is not null)
+                or (old.tenant_signature_url is not null)
+                or (old.signed_at is not null)
+                or (old.status::text <> 'pending_signatures');
+
+  if old.owner_signature_url is not null and new.owner_signature_url is distinct from old.owner_signature_url then
+    raise exception 'La firma del propietario no puede modificarse';
+  end if;
+  if old.tenant_signature_url is not null and new.tenant_signature_url is distinct from old.tenant_signature_url then
+    raise exception 'La firma del inquilino no puede modificarse';
+  end if;
+
+  if new.owner_signature_url is distinct from old.owner_signature_url then
+    if auth.uid() <> old.owner_id then
+      raise exception 'Solo el propietario puede registrar su firma';
+    end if;
+    if old.status <> 'pending_signatures' or new.owner_signature_url is null or length(trim(new.owner_signature_url)) = 0 then
+      raise exception 'Firma del propietario invalida o contrato cerrado';
+    end if;
+  end if;
+
+  if new.tenant_signature_url is distinct from old.tenant_signature_url then
+    if auth.uid() <> old.tenant_id then
+      raise exception 'Solo el inquilino puede registrar su firma';
+    end if;
+    if old.status <> 'pending_signatures' or new.tenant_signature_url is null or length(trim(new.tenant_signature_url)) = 0 then
+      raise exception 'Firma del inquilino invalida o contrato cerrado';
+    end if;
+  end if;
+
+  if new.signed_at is distinct from old.signed_at then
+    raise exception 'La fecha de firma se asigna automaticamente al completarse ambas firmas';
+  end if;
+
+  v_is_valid_renewal := (
+    auth.uid() = old.owner_id
+    and old.status in ('active', 'expiring')
+    and new.status in ('active', 'renewed')
+    and new.end_date is not null
+    and (old.end_date is null or new.end_date > old.end_date)
+    and new.reminder_month_sent = false
+    and new.reminder_week_sent = false
+  );
+
+  if (new.reminder_month_sent is distinct from old.reminder_month_sent
+      or new.reminder_week_sent is distinct from old.reminder_week_sent)
+     and not v_is_valid_renewal then
+    raise exception 'Los indicadores de recordatorio solo pueden gestionarse desde el servidor o al renovar';
+  end if;
+
+  if old.status = 'pending_signatures' then
+    if new.status is distinct from old.status then
+      raise exception 'El contrato no puede cambiar de estado manualmente; se activa al completarse ambas firmas';
+    end if;
+
+    if v_has_any_sig then
+      if new.terms is distinct from old.terms then
+        raise exception 'No se pueden modificar los terminos de un contrato con firma registrada';
+      end if;
+      if new.start_date is distinct from old.start_date then
+        raise exception 'No se puede modificar la fecha de inicio de un contrato con firma registrada';
+      end if;
+      if new.end_date is distinct from old.end_date then
+        raise exception 'No se puede modificar la fecha de fin de un contrato con firma registrada';
+      end if;
+    else
+      if (new.terms is distinct from old.terms
+          or new.start_date is distinct from old.start_date
+          or new.end_date is distinct from old.end_date)
+         and auth.uid() <> old.owner_id then
+        raise exception 'Solo el propietario puede editar los terminos del contrato';
+      end if;
+    end if;
+
+    if new.owner_signature_url is not null and new.tenant_signature_url is not null then
+      new.signed_at := now();
+      new.status := 'active';
+    end if;
+  else
+    if new.terms is distinct from old.terms then
+      raise exception 'No se pueden modificar los terminos de un contrato firmado';
+    end if;
+    if new.start_date is distinct from old.start_date then
+      raise exception 'No se puede modificar la fecha de inicio de un contrato firmado';
+    end if;
+
+    if new.end_date is distinct from old.end_date then
+      if not (auth.uid() = old.owner_id and old.status in ('active', 'expiring') and new.end_date is not null and (old.end_date is null or new.end_date > old.end_date)) then
+        raise exception 'Solo el propietario puede extender la fecha fin al renovar un contrato activo';
+      end if;
+    end if;
+
+    if new.status is distinct from old.status then
+      if not (auth.uid() = old.owner_id and old.status in ('active', 'expiring') and new.status in ('suspended', 'renewed', 'active')) then
+        raise exception 'Cambio de estado de contrato no permitido (% -> %)', old.status, new.status;
+      end if;
+    end if;
+  end if;
+
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+-- Actualiza on_contract_activated() de 0004 (el trigger trg_on_contract_activated ya apunta a ella):
+-- no realiza transiciones sobre new.request_id (solo valida que ya sea accepted) y delega en
+-- notify_request_events() la notificacion unica de property_rented para solicitudes competidoras.
+create or replace function public.on_contract_activated()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_prop_name text;
+  v_req_status public.request_status;
+begin
+  if old.status is distinct from new.status and new.status = 'active' and old.status = 'pending_signatures' then
+    select name into v_prop_name from public.properties where id = new.property_id;
+
+    if new.request_id is not null then
+      select status into v_req_status from public.rental_requests where id = new.request_id;
+      if v_req_status is distinct from 'accepted' then
+        raise exception 'Activacion abortada: la solicitud asociada (%) no se encuentra en estado accepted', new.request_id;
+      end if;
+    end if;
+
+    update public.properties
+      set status = 'rented', updated_at = now()
+      where id = new.property_id;
+
+    perform set_config('arriendaya.internal_contract_activation', new.id::text, true);
+
+    update public.rental_requests
+      set status = 'property_rented', updated_at = now()
+      where property_id = new.property_id
+        and id is distinct from new.request_id
+        and status in ('pending', 'first_accepted', 'docs_submitted', 'returned');
+
+    perform set_config('arriendaya.internal_contract_activation', '', true);
+
+    insert into public.notifications (user_id, type, title, message, link)
+    values
+      (new.owner_id, 'contract_active', 'Contrato activado', 'El contrato de "' || coalesce(v_prop_name, 'inmueble') || '" fue firmado por ambas partes.', '/contracts/' || new.id::text),
+      (new.tenant_id, 'contract_active', 'Contrato activado', 'El contrato de "' || coalesce(v_prop_name, 'inmueble') || '" fue firmado por ambas partes.', '/contracts/' || new.id::text);
+  end if;
+  return new;
+end;
+$$;
+
 -- Actualiza la funcion existente de 0004 (el trigger trg_request_events_notify ya apunta a ella)
--- Detecta cancelacion de inquilino via cancelled_by_role (asignado confiablemente en trigger) o auth.uid()
+-- Preserva todas las notificaciones de 0004 y agrega expired + property_rented.
 create or replace function public.notify_request_events()
 returns trigger
 language plpgsql
@@ -626,6 +1010,9 @@ begin
     elsif new.status = 'accepted' then
       insert into public.notifications (user_id, type, title, message, link)
       values (new.tenant_id, 'request_accepted', 'Solicitud aceptada definitivamente', 'Tu solicitud para "' || coalesce(v_prop_name, 'el inmueble') || '" fue aceptada. Procede a firmar el contrato.', '/tenant/requests/' || new.id::text);
+    elsif new.status = 'property_rented' then
+      insert into public.notifications (user_id, type, title, message, link)
+      values (new.tenant_id, 'property_rented', 'Inmueble alquilado a otra persona', 'El inmueble "' || coalesce(v_prop_name, 'el inmueble') || '" fue alquilado a otra persona y tu solicitud se cerro.', '/tenant/requests/' || new.id::text);
     elsif new.status = 'expired' then
       insert into public.notifications (user_id, type, title, message, link)
       values
@@ -853,8 +1240,17 @@ as $$
 declare
   v_img_count int;
 begin
-  -- Exige >= 4 fotografias unicamente al insertar como published o transicionar hacia published
-  if new.status = 'published' and (tg_op = 'INSERT' or old.status is distinct from 'published') then
+  -- Separa explicitamente INSERT y UPDATE y serializa contra eliminacion/reasignacion concurrente de fotos.
+  if tg_op = 'INSERT' then
+    if new.status = 'published' then
+      raise exception 'Se requieren al menos 4 fotografias para publicar un inmueble nuevo; crealo primero como borrador';
+    end if;
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' and new.status = 'published' and old.status is distinct from 'published' then
+    perform pg_advisory_xact_lock(hashtext('arriendaya_prop_imgs_' || new.id::text));
+
     select count(*) into v_img_count
     from public.property_images
     where property_id = new.id;
@@ -863,6 +1259,7 @@ begin
       raise exception 'Se requieren al menos 4 fotografias para publicar el inmueble';
     end if;
   end if;
+
   return new;
 end;
 $$;
@@ -894,7 +1291,9 @@ begin
     return new;
   end if;
 
-  -- Serializa transacciones concurrentes de eliminacion o reasignacion sobre el mismo inmueble
+  -- Serializa transacciones concurrentes de publicacion, eliminacion o reasignacion sobre el mismo inmueble
+  perform pg_advisory_xact_lock(hashtext('arriendaya_prop_imgs_' || old.property_id::text));
+
   select status into v_prop_status
   from public.properties
   where id = old.property_id
@@ -950,38 +1349,13 @@ create policy "Request documents select authorized"
     )
   );
 
--- Firma inicial manuscrita en estado pending: ruta obligatoria {request_id}/{tenant_id}/signature/{uuid}.png
--- Impide sobrescribir o duplicar firma una vez registrada.
-create policy "Request documents insert initial signature"
-  on storage.objects
-  for insert
-  with check (
-    bucket_id = 'request-documents'
-    and auth.role() = 'authenticated'
-    and (
-      public.is_admin()
-      or (
-        name ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/signature/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.png$'
-        and split_part(name, '/', 2) = auth.uid()::text
-        and exists (
-          select 1
-          from public.rental_requests r
-          where r.id = (split_part(name, '/', 1))::uuid
-            and r.tenant_id = auth.uid()
-            and r.status = 'pending'
-            and r.applicant_signature_url is null
-        )
-        and not exists (
-          select 1
-          from storage.objects o
-          where o.bucket_id = 'request-documents'
-            and o.name like (split_part(name, '/', 1) || '/' || auth.uid()::text || '/signature/%')
-        )
-      )
-    )
-  );
+-- La firma manuscrita inicial NO posee politica de insercion directa para clientes autenticados:
+-- crearla seria contradictorio porque handle_rental_request_insert() exige que el archivo exista
+-- en Storage antes de insertar en rental_requests. La firma inicial se sube exclusivamente desde
+-- el servidor con service_role en POST /api/requests (validacion de usuario, UUID, PNG real y limpieza ante fallo).
 
 -- Documentos adicionales del Filtro 2 en estados first_accepted o returned: ruta {request_id}/{tenant_id}/{uuid}.{pdf|jpg|jpeg|png|webp}
+-- Esta ruta de 3 segmentos nunca coincide con la ruta de firma de 4 segmentos (.../signature/*.png).
 create policy "Request documents insert filter2 docs"
   on storage.objects
   for insert
@@ -1050,6 +1424,8 @@ create policy "Profile avatars owner insert"
     and auth.role() = 'authenticated'
     and split_part(name, '/', 1) ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
     and split_part(name, '/', 1) = auth.uid()::text
+    and split_part(name, '/', 2) ~ '^[a-zA-Z0-9._-]+$'
+    and split_part(name, '/', 3) = ''
   );
 
 create policy "Profile avatars owner update"
@@ -1098,7 +1474,7 @@ begin
   ) then
     alter table public.reviews
       add constraint reviews_rating_range_check
-      check (rating between 1 and 5);
+      check (rating between 1 and 5) not valid;
   end if;
 
   if not exists (
@@ -1109,7 +1485,7 @@ begin
   ) then
     alter table public.reviews
       add constraint reviews_comment_length_check
-      check (comment is not null and length(trim(comment)) >= 5);
+      check (comment is not null and length(trim(comment)) >= 5) not valid;
   end if;
 end $$;
 
@@ -1124,13 +1500,13 @@ security definer
 set search_path = public
 as $$
 begin
-  if current_setting('role', true) = 'service_role' or public.is_admin() then
-    new.updated_at := now();
-    return new;
+  -- Sin bypass para service_role o admin: ninguna ruta ni privilegio puede registrar resenas sin contrato valido.
+  if new.property_id is null or new.author_id is null then
+    raise exception 'Resena invalida: autor o inmueble obligatorio';
   end if;
 
-  if new.property_id is null or new.author_id is null or new.author_id <> auth.uid() then
-    raise exception 'Resena invalida: autor o inmueble no autorizado';
+  if current_setting('role', true) <> 'service_role' and new.author_id <> auth.uid() then
+    raise exception 'Resena invalida: solo puedes publicar o editar tus propias resenas';
   end if;
 
   if tg_op = 'UPDATE' then
@@ -1144,7 +1520,7 @@ begin
     select 1
     from public.contracts c
     where c.property_id = new.property_id
-      and c.tenant_id = auth.uid()
+      and c.tenant_id = new.author_id
       and c.status in ('active', 'expiring', 'renewed', 'suspended')
   ) then
     raise exception 'Solo inquilinos con un contrato asociado a este inmueble pueden publicar o editar resenas';

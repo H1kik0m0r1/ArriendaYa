@@ -149,16 +149,27 @@ export async function POST(
         .single();
 
       if (contractErr || !createdContract) {
-        const rollbackClient = createAdminClient() ?? supabase;
-        const { error: rbErr } = await rollbackClient
-          .from("rental_requests")
-          .update({ status: reqRow.status })
-          .eq("id", id);
-        if (rbErr) {
-          console.error("[requests/transition] Error revirtiendo second_accept tras fallo en contrato:", rbErr.message);
+        const rollbackClient = createAdminClient();
+        let rolledBackOk = false;
+        if (!rollbackClient) {
+          console.error("[requests/transition] Rollback omitido: falta SUPABASE_SERVICE_ROLE_KEY.");
+        } else {
+          const { data: rbData, error: rbErr } = await rollbackClient.rpc("rollback_second_accept", {
+            p_request_id: id,
+            p_previous_status: reqRow.status,
+            p_actor_id: user.id,
+          });
+          if (rbErr) {
+            console.error("[requests/transition] Error ejecutando rollback_second_accept:", rbErr.message);
+          } else {
+            rolledBackOk = rbData === true;
+          }
         }
         return NextResponse.json(
-          { error: contractErr?.message || "No se pudo crear el contrato para esta solicitud" },
+          {
+            error: contractErr?.message || "No se pudo crear el contrato para esta solicitud",
+            rolledBack: rolledBackOk,
+          },
           { status: 400 }
         );
       }

@@ -17,6 +17,7 @@ import {
   updatePropertyById,
   updatePropertyStatusById,
 } from "./repository";
+import { buildCharacteristicsPayload } from "./characteristics";
 import type { PropertyEditValues, PropertyWizardValues } from "./schemas";
 import type { Property, PropertyImage, PropertyStatus, SavedPropertyList } from "./types";
 
@@ -39,6 +40,7 @@ export async function publishPropertyFromWizard(
   }
 
   let createdProp: Property | null = null;
+  const charPayload = buildCharacteristicsPayload(values);
 
   if (isDemoMode()) {
     const supabase = createClient();
@@ -62,6 +64,7 @@ export async function publishPropertyFromWizard(
       latitude: coords.latitude,
       longitude: coords.longitude,
       contact_phone: values.contact_phone || null,
+      ...charPayload,
       status: "draft",
     });
     if (error || !data) {
@@ -86,6 +89,7 @@ export async function publishPropertyFromWizard(
         latitude: coords.latitude,
         longitude: coords.longitude,
         contact_phone: values.contact_phone || null,
+        ...charPayload,
       }),
     });
     if (!draftRes.ok || !draftRes.data.property) {
@@ -122,56 +126,92 @@ export async function savePropertyUpdates(
   coords: { latitude: number | null; longitude: number | null }
 ): Promise<ServiceResult<true>> {
   const toNullableNum = (raw?: string) => (raw && raw.trim() ? Number(raw) : null);
+  const charPayload = buildCharacteristicsPayload(values);
 
-  const { error } = await updatePropertyById(id, {
-    name: values.name,
-    type: values.type,
-    max_people: Number(values.max_people),
-    area_sqm: Number(values.area_sqm),
-    location: values.location,
-    address: values.address || null,
-    latitude: coords.latitude,
-    longitude: coords.longitude,
-    includes_administration: values.includes_administration,
-    administration_fee: toNullableNum(values.administration_fee),
-    parking: toNullableNum(values.parking),
-    floor_area: toNullableNum(values.floor_area),
-    condition: values.condition,
-    stratum: toNullableNum(values.stratum),
-    nearby_centers: values.nearby_centers || null,
-    available_from: values.available_from || null,
-    requires_cosigner: values.requires_cosigner,
-    deposit_months: toNullableNum(values.deposit_months),
-    renter_type: values.renter_type,
-    renter_name: values.renter_name || null,
-    furnished: values.furnished,
-    pets_allowed: values.pets_allowed,
-    for_new: values.for_new,
-    video_url: values.video_url || null,
-    whatsapp_contact: values.whatsapp_contact || null,
-    description: values.description || null,
-    rental_type: values.rental_type,
-    max_rental_days: values.has_max_days ? toNullableNum(values.max_rental_days) : null,
-    price: Number(values.price),
-    price_period: values.price_period,
-    contact_phone: values.contact_phone || null,
-    contact_email: values.contact_email || null,
-    contact_social: values.contact_social || null,
-    discount_percent: values.discount_percent ? Number(values.discount_percent) : 0,
-    discount_until: values.discount_until ? new Date(values.discount_until).toISOString() : null,
-  });
-
-  if (error) return errResult(error.message);
-
-  if (!isDemoMode()) {
-    const notifyRes = await apiJsonFetch(`/api/properties/${id}/notify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: "updated", propertyName: values.name }),
+  if (isDemoMode()) {
+    const { error } = await updatePropertyById(id, {
+      name: values.name,
+      type: values.type,
+      max_people: Number(values.max_people),
+      area_sqm: Number(values.area_sqm),
+      location: values.location,
+      address: values.address || null,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      ...charPayload,
+      floor_area: toNullableNum(values.floor_area),
+      condition: values.condition,
+      available_from: values.available_from || null,
+      requires_cosigner: values.requires_cosigner,
+      deposit_months: toNullableNum(values.deposit_months),
+      renter_type: values.renter_type,
+      renter_name: values.renter_name || null,
+      furnished: values.furnished,
+      pets_allowed: values.pets_allowed,
+      for_new: values.for_new,
+      video_url: values.video_url || null,
+      whatsapp_contact: values.whatsapp_contact || null,
+      description: values.description || null,
+      rental_type: values.rental_type,
+      max_rental_days: values.has_max_days ? toNullableNum(values.max_rental_days) : null,
+      price: Number(values.price),
+      price_period: values.price_period,
+      contact_phone: values.contact_phone || null,
+      contact_email: values.contact_email || null,
+      contact_social: values.contact_social || null,
+      discount_percent: values.discount_percent ? Number(values.discount_percent) : 0,
+      discount_until: values.discount_until ? new Date(values.discount_until).toISOString() : null,
     });
-    if (!notifyRes.ok) {
-      return errResult(notifyRes.error || "Propiedad guardada, pero falló el envío de notificaciones.");
-    }
+    if (error) return errResult(error.message);
+    return okResult(true);
+  }
+
+  const saveRes = await apiJsonFetch(`/api/properties/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: values.name,
+      type: values.type,
+      max_people: Number(values.max_people),
+      area_sqm: Number(values.area_sqm),
+      location: values.location,
+      address: values.address || null,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      ...charPayload,
+      floor_area: toNullableNum(values.floor_area),
+      condition: values.condition,
+      available_from: values.available_from || null,
+      requires_cosigner: values.requires_cosigner,
+      deposit_months: toNullableNum(values.deposit_months),
+      renter_type: values.renter_type,
+      renter_name: values.renter_name || null,
+      furnished: values.furnished,
+      pets_allowed: values.pets_allowed,
+      for_new: values.for_new,
+      video_url: values.video_url || null,
+      whatsapp_contact: values.whatsapp_contact || null,
+      description: values.description || null,
+      rental_type: values.rental_type,
+      max_rental_days: values.has_max_days ? toNullableNum(values.max_rental_days) : null,
+      price: Number(values.price),
+      price_period: values.price_period,
+      contact_phone: values.contact_phone || null,
+      contact_email: values.contact_email || null,
+      contact_social: values.contact_social || null,
+      discount_percent: values.discount_percent ? Number(values.discount_percent) : 0,
+      discount_until: values.discount_until ? new Date(values.discount_until).toISOString() : null,
+    }),
+  });
+  if (!saveRes.ok) return saveRes;
+
+  const notifyRes = await apiJsonFetch(`/api/properties/${id}/notify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event: "updated", propertyName: values.name }),
+  });
+  if (!notifyRes.ok) {
+    return errResult(notifyRes.error || "Propiedad guardada, pero falló el envío de notificaciones.");
   }
 
   return okResult(true);

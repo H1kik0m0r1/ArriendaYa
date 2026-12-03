@@ -1,17 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { REQUEST_STATUSES } from "@/lib/constants";
 import { listTenantRequests } from "@/modules/rental-requests/repository";
 import type { RentalRequest } from "@/modules/rental-requests/types";
-import { getRequestStatusBadge } from "@/modules/shared/status-badges";
-import { Badge } from "@/components/ui/Badge";
-import { Card, CardBody } from "@/components/ui/Card";
+import RequestsPipelineView from "@/components/requests/RequestsPipelineView";
 import EmptyState from "@/components/ui/EmptyState";
 import PageHeader from "@/components/ui/PageHeader";
-import Select from "@/components/ui/Select";
 
 export default function TenantRequestsPage() {
   const [requests, setRequests] = useState<RentalRequest[]>([]);
@@ -43,20 +38,7 @@ export default function TenantRequestsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Mis solicitudes"
-        subtitle="Consulta el avance de cada postulación y sube los documentos requeridos."
-        actions={
-          <div className="w-full sm:w-64">
-            <Select
-              aria-label="Filtrar solicitudes por estado"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              options={[
-                { value: "", label: "Todos los estados" },
-                ...Object.entries(REQUEST_STATUSES).map(([k, v]) => ({ value: k, label: v })),
-              ]}
-            />
-          </div>
-        }
+        subtitle="Seguimiento por etapas (Filtro 1, Filtro 2 y estados finales) con fechas límite en tiempo real."
       />
 
       {loading ? (
@@ -83,32 +65,12 @@ export default function TenantRequestsPage() {
           }
         />
       ) : (
-        <ul className="flex flex-col gap-3">
-          {requests.map((r) => {
-            const badge = getRequestStatusBadge(r.status);
-            return (
-              <li key={r.id}>
-                <Card className="transition-colors hover:border-primary/40">
-                  <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <p className="font-semibold text-primary-dark">
-                        {r.property?.name || "Propiedad"}
-                      </p>
-                      <Badge color={badge.color}>{badge.label}</Badge>
-                    </div>
-                    <Link
-                      href={`/tenant/requests/${r.id}`}
-                      className="inline-flex min-h-[38px] items-center gap-1.5 self-start rounded-lg border border-border bg-card px-3.5 py-1.5 text-sm font-medium text-primary hover:bg-primary-light/60 sm:self-auto"
-                    >
-                      <span>Ver detalle</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </Link>
-                  </CardBody>
-                </Card>
-              </li>
-            );
-          })}
-        </ul>
+        <RequestsPipelineView
+          role="tenant"
+          requests={requests}
+          statusFilter={filter}
+          onStatusFilterChange={setFilter}
+        />
       )}
     </div>
   );

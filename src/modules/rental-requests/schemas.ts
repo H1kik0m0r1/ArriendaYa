@@ -1,8 +1,68 @@
 import { z } from "zod";
 
-export const createRentalRequestSchema = z.object({
-  propertyId: z.string().uuid("Propiedad inválida"),
-});
+export const createRentalRequestSchema = z
+  .object({
+    propertyId: z.string().uuid("Propiedad inválida"),
+    applicantFullName: z
+      .string()
+      .trim()
+      .min(2, "Ingresa tu nombre completo (mínimo 2 caracteres)")
+      .max(120, "Máximo 120 caracteres"),
+    applicantPhone: z
+      .string()
+      .trim()
+      .regex(/^[0-9+\-\s()]{7,20}$/, "Ingresa un teléfono válido (7 a 20 caracteres)"),
+    rentalReason: z
+      .string()
+      .trim()
+      .min(5, "Describe el motivo de arriendo (mínimo 5 caracteres)")
+      .max(1000, "Máximo 1000 caracteres"),
+    householdSize: z
+      .number()
+      .int("Debe ser un número entero")
+      .min(1, "Debe haber al menos 1 integrante en el hogar")
+      .max(50, "Máximo 50 integrantes"),
+    hasChildren: z.boolean(),
+    childrenCount: z.number().int("Debe ser un número entero").min(0).max(30),
+    hasPets: z.boolean(),
+    petsType: z.string().trim().max(80, "Máximo 80 caracteres").nullable().optional(),
+    petsCount: z.number().int("Debe ser un número entero").min(0).max(30),
+    additionalInfo: z.string().trim().max(1500, "Máximo 1500 caracteres").nullable().optional(),
+    truthDeclarationAccepted: z
+      .boolean()
+      .refine((v) => v === true, "Debes aceptar la declaración de veracidad para enviar la solicitud"),
+    signatureDataUrl: z
+      .string()
+      .trim()
+      .startsWith("data:image/png;base64,", "Debes registrar tu firma manuscrita antes de enviar"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.hasChildren && data.childrenCount < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["childrenCount"],
+        message: "Indica cuántos hijos o menores convivirán (mínimo 1)",
+      });
+    }
+    if (data.hasPets) {
+      if (data.petsCount < 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["petsCount"],
+          message: "Indica la cantidad de mascotas (mínimo 1)",
+        });
+      }
+      if (!data.petsType || data.petsType.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["petsType"],
+          message: "Indica el tipo de mascota (ej. perro, gato)",
+        });
+      }
+    }
+  });
+
+export type CreateRentalRequestPayload = z.infer<typeof createRentalRequestSchema>;
 
 export const requestTransitionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("first_accept") }),

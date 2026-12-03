@@ -14,11 +14,13 @@ import {
 } from "@/lib/constants";
 import { resolvePrivateFileUrl } from "@/lib/storage/private-files";
 import type { Property } from "@/modules/properties/types";
+import { getActiveRequestDeadline, getRemainingTimeInfo, isFinalRequestStatus } from "@/modules/rental-requests/deadlines";
 import { findContractIdForRequest, getRequestBundle } from "@/modules/rental-requests/repository";
 import { requestDocsFormSchema, type RequestDocsFormValues } from "@/modules/rental-requests/schemas";
 import { executeRequestTransition, submitRequestDocuments } from "@/modules/rental-requests/service";
 import type { RentalRequest, RequestDocument } from "@/modules/rental-requests/types";
 import { getDocumentStatusBadge, getRequestStatusBadge } from "@/modules/shared/status-badges";
+import RequestApplicationDetails from "@/components/requests/RequestApplicationDetails";
 import Alert from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -46,6 +48,7 @@ export default function TenantRequestDetailPage() {
   const [req, setReq] = useState<RentalRequest | null>(null);
   const [property, setProperty] = useState<Property | null>(null);
   const [docs, setDocs] = useState<RequestDocument[]>([]);
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
   const [files, setFiles] = useState<Record<string, File>>({});
   const [msg, setMsg] = useState("");
   const [msgError, setMsgError] = useState(false);
@@ -81,6 +84,13 @@ export default function TenantRequestDetailPage() {
       setReq(bundle.request);
       setProperty(bundle.property);
       setDocs(bundle.documents);
+
+      if (bundle.request?.applicant_signature_url) {
+        const resolved = await resolvePrivateFileUrl("request-documents", bundle.request.applicant_signature_url);
+        setSignatureUrl(resolved);
+      } else {
+        setSignatureUrl(null);
+      }
 
       if (bundle.request) {
         reset({
@@ -186,7 +196,10 @@ export default function TenantRequestDetailPage() {
     );
   }
 
-  const canUpload = req.status === "first_accepted" || req.status === "returned";
+  const activeDeadline = getActiveRequestDeadline(req);
+  const deadlineExpired = activeDeadline ? getRemainingTimeInfo(activeDeadline.deadlineIso).isExpired : false;
+  const isFinal = isFinalRequestStatus(req.status);
+  const canUpload = !isFinal && !deadlineExpired && (req.status === "first_accepted" || req.status === "returned");
   const statusBadge = getRequestStatusBadge(req.status);
 
   return (
@@ -232,16 +245,23 @@ export default function TenantRequestDetailPage() {
           {req.rejection_reason}
         </Alert>
       )}
+      {req.status === "expired" && (
+        <Alert variant="error" title="Solicitud vencida por plazo">
+          {req.rejection_reason || "El plazo de esta etapa expiró y la solicitud se cerró automáticamente."}
+        </Alert>
+      )}
       {req.status === "returned" && req.return_message && (
         <Alert variant="warning" title="Documentos devueltos para corrección">
           {req.return_message}
         </Alert>
       )}
       {req.status === "property_rented" && (
-        <Alert variant="warning" title="Propiedad no disponible">
-          Esta propiedad ya ha sido alquilada.
+        <Alert variant="warning" title="Inmueble alquilado a otra persona">
+          El inmueble fue alquilado a otra persona y tu solicitud se cerró.
         </Alert>
       )}
+
+      <RequestApplicationDetails req={req} signatureUrl={signatureUrl} />
 
       <Card>
         <CardHeader className="flex items-center gap-2">
@@ -365,7 +385,7 @@ export default function TenantRequestDetailPage() {
         </Alert>
       )}
 
-      {req.status !== "accepted" && req.status !== "rejected" && req.status !== "property_rented" && (
+      {!isFinal && !deadlineExpired && (
         <div className="flex justify-end">
           <Button variant="danger" size="sm" onClick={() => setCancelOpen(true)}>
             Cancelar solicitud

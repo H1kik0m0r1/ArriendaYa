@@ -21,3 +21,16 @@ export function isPastBogotaDate(dateIso: string, now: Date = new Date()): boole
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return true;
   return dateIso < getBogotaTodayIso(now);
 }
+
+/**
+ * Formatea una fecha/hora siempre en zona horaria America/Bogota.
+ */
+export function formatBogotaDateTime(
+  input: string | Date | null | undefined,
+  options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" }
+): string {
+  if (!input) return "No disponible";
+  const d = typeof input === "string" ? new Date(input) : input;
+  if (Number.isNaN(d.getTime())) return "No disponible";
+  return d.toLocaleString("es-CO", { ...options, timeZone: BOGOTA_TIMEZONE });
+}

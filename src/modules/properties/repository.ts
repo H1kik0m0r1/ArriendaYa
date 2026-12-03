@@ -56,6 +56,18 @@ export async function listPublishedProperties(
   if (filters?.furnished) query = query.eq("furnished", filters.furnished);
   if (filters?.priceMin) query = query.gte("price", Number(filters.priceMin));
   if (filters?.priceMax) query = query.lte("price", Number(filters.priceMax));
+  if (filters?.stratum) query = query.eq("stratum", Number(filters.stratum));
+  if (filters?.ageCategory) query = query.eq("property_age_category", filters.ageCategory);
+  if (filters?.administrationFilter === "included") {
+    query = query.eq("includes_administration", true);
+  } else if (filters?.administrationFilter === "separate") {
+    query = query.eq("includes_administration", false);
+  }
+  if (filters?.parkingFilter === "with") {
+    query = query.or("has_parking.eq.true,parking.gt.0");
+  } else if (filters?.parkingFilter === "without") {
+    query = query.or("has_parking.eq.false,parking.eq.0");
+  }
 
   if (sort === "price_asc") {
     query = query.order("price", { ascending: true });

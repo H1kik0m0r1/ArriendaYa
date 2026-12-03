@@ -72,3 +72,28 @@ export const COSIGNER_DOCS = [
   "Certificados de ingresos (según perfil)",
   "Certificado de Tradición y Libertad (si se exige finca raíz)",
 ];
+
+export const PARKING_TYPES = [
+  { value: "privado", label: "Privado" },
+  { value: "cubierto", label: "Cubierto" },
+  { value: "descubierto", label: "Descubierto" },
+  { value: "compartido", label: "Compartido" },
+] as const;
+
+export const PROPERTY_AGE_CATEGORIES = [
+  { value: "nuevo", label: "Nuevo" },
+  { value: "usado_reciente", label: "Usado reciente" },
+  { value: "antiguo", label: "Antiguo" },
+] as const;
+
+export const NEARBY_PLACE_CATEGORIES = [
+  { value: "mall", label: "Centros comerciales" },
+  { value: "school", label: "Escuelas y colegios" },
+  { value: "university", label: "Universidades" },
+  { value: "medical", label: "Hospitales y centros médicos" },
+  { value: "supermarket", label: "Supermercados" },
+  { value: "park", label: "Parques y zonas recreativas" },
+  { value: "transit", label: "Transporte público" },
+] as const;
+
+export const STRATUM_OPTIONS = [1, 2, 3, 4, 5, 6] as const;
