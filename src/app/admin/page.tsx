@@ -20,6 +20,8 @@ import Button from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
 import PageHeader from "@/components/ui/PageHeader";
+import { StatGridSkeleton } from "@/components/ui/Skeleton";
+import StatCard, { type StatCardTone } from "@/components/ui/StatCard";
 
 const STATUS_LABELS: Record<string, string> = {
   published: "Publicados",
@@ -65,43 +67,64 @@ export default function AdminOverviewPage() {
 
   const stats = data?.stats;
 
-  const kpiCards = stats
+  const kpiCards: Array<{
+    label: string;
+    value: number;
+    sub: string;
+    icon: typeof Users;
+    tone: StatCardTone;
+    href: string;
+    highlight?: boolean;
+  }> = stats
     ? [
         {
           label: "Usuarios registrados",
           value: stats.usersTotal,
           sub: `${stats.ownersCount} propietarios · ${stats.tenantsCount} inquilinos · ${stats.adminsCount} admin`,
-          Icon: Users,
+          icon: Users,
+          tone: "primary",
+          href: "/admin/users",
         },
         {
           label: "Cuentas suspendidas",
           value: stats.suspendedUsersCount,
           sub: `${stats.pendingInvitations} invitaciones pendientes`,
-          Icon: ShieldAlert,
+          icon: ShieldAlert,
+          tone: stats.suspendedUsersCount > 0 ? "danger" : "neutral",
+          href: "/admin/users",
         },
         {
           label: "Inmuebles totales",
           value: stats.propertiesTotal,
           sub: `${stats.publishedProperties} publicados · ${stats.rentedProperties} alquilados · ${stats.moderatedProperties} moderados`,
-          Icon: Building2,
+          icon: Building2,
+          tone: "info",
+          href: "/admin/properties",
         },
         {
           label: "Solicitudes activas",
           value: stats.activeRequests,
           sub: `${stats.activeContracts} contratos vigentes · ${stats.pendingVisits} visitas solicitadas`,
-          Icon: FileText,
+          icon: FileText,
+          tone: "success",
+          href: "/admin/audit",
         },
         {
           label: "Reportes por atender",
           value: stats.pendingReports,
           sub: `${stats.pendingVerifications} verificaciones pendientes`,
-          Icon: AlertTriangle,
+          icon: AlertTriangle,
+          tone: stats.pendingReports > 0 ? "warning" : "neutral",
+          href: "/admin/reports",
+          highlight: stats.pendingReports > 0,
         },
         {
           label: "Pendientes / pausados",
           value: stats.pendingOrPausedProperties,
           sub: "Inmuebles en borrador, pausa o mantenimiento",
-          Icon: ClipboardCheck,
+          icon: ClipboardCheck,
+          tone: "neutral",
+          href: "/admin/properties",
         },
       ]
     : [];
@@ -116,22 +139,27 @@ export default function AdminOverviewPage() {
     cantidad: item.value,
   }));
 
+  const hasOperationalAlerts = Boolean(
+    stats && (stats.pendingReports > 0 || stats.pendingVerifications > 0)
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Supervisión de plataforma"
         title="Panel administrativo"
-        subtitle="Supervisión operativa, cuentas, moderación de inmuebles, reportes y auditoría en tiempo real."
+        subtitle="Indicadores operativos, cuentas, moderación de inmuebles, verificaciones, reportes y auditoría."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link
               href="/admin/users"
-              className="inline-flex min-h-[38px] items-center rounded-lg border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-secondary"
+              className="inline-flex min-h-[40px] items-center rounded-xl border border-border bg-card px-3.5 py-2 text-sm font-medium text-foreground shadow-2xs transition-colors hover:border-primary/40 hover:bg-surface-secondary"
             >
               Gestionar usuarios
             </Link>
             <Link
               href="/admin/properties"
-              className="inline-flex min-h-[38px] items-center rounded-lg bg-primary-btn px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-btn-hover"
+              className="inline-flex min-h-[40px] items-center rounded-xl bg-primary-btn px-3.5 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-primary-btn-hover"
             >
               Moderar inmuebles
             </Link>
@@ -145,12 +173,32 @@ export default function AdminOverviewPage() {
         </Alert>
       )}
 
+      {!loading && !error && hasOperationalAlerts && stats && (
+        <Alert variant="warning" title="Actividades que requieren atención administrativa">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {stats.pendingReports > 0 && `${stats.pendingReports} reporte(s) pendientes de revisión. `}
+              {stats.pendingVerifications > 0 &&
+                `${stats.pendingVerifications} verificación(es) de propietario esperando decisión.`}
+            </span>
+            <div className="flex flex-wrap gap-3">
+              {stats.pendingReports > 0 && (
+                <Link href="/admin/reports" className="font-semibold underline">
+                  Atender reportes
+                </Link>
+              )}
+              {stats.pendingVerifications > 0 && (
+                <Link href="/admin/users" className="font-semibold underline">
+                  Revisar verificaciones
+                </Link>
+              )}
+            </div>
+          </div>
+        </Alert>
+      )}
+
       {loading ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-28 animate-pulse rounded-2xl border border-border bg-surface-secondary" />
-          ))}
-        </div>
+        <StatGridSkeleton count={6} columns="sm:grid-cols-2 lg:grid-cols-3" />
       ) : error ? (
         <Alert variant="error" title="No se pudieron cargar las métricas administrativas">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -162,17 +210,18 @@ export default function AdminOverviewPage() {
         </Alert>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {kpiCards.map(({ label, value, sub, Icon }) => (
-              <div
-                key={label}
-                className="relative rounded-2xl border border-border bg-card p-4 shadow-xs"
-              >
-                <Icon className="absolute right-3.5 top-3.5 h-5 w-5 text-primary" aria-hidden="true" />
-                <p className="pr-7 text-xs font-medium text-muted">{label}</p>
-                <p className="mt-1 text-2xl font-bold text-primary-dark">{value}</p>
-                <p className="mt-1 text-xs text-muted">{sub}</p>
-              </div>
+          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {kpiCards.map((card) => (
+              <StatCard
+                key={card.label}
+                label={card.label}
+                value={card.value}
+                sub={card.sub}
+                icon={card.icon}
+                tone={card.tone}
+                href={card.href}
+                highlight={card.highlight}
+              />
             ))}
           </div>
 
@@ -195,7 +244,7 @@ export default function AdminOverviewPage() {
                         <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                         <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                         <Tooltip />
-                        <Bar dataKey="cantidad" fill="#2e7d32" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="cantidad" fill="#367C59" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -221,7 +270,7 @@ export default function AdminOverviewPage() {
                         <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                         <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                         <Tooltip />
-                        <Bar dataKey="cantidad" fill="#1b5e20" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="cantidad" fill="#1E4D36" radius={[6, 6, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { Building2 } from "lucide-react";
 import { getDataSourceMode } from "@/lib/config/env";
 import { loginSchema, safeRedirectPath, type LoginFormValues } from "@/modules/auth/schemas";
 import { loginWithPassword } from "@/modules/auth/service";
@@ -43,11 +44,14 @@ function LoginForm() {
   };
 
   return (
-    <div className="mx-auto max-w-md py-2 sm:py-6">
-      <Card>
-        <CardHeader>
-          <h1 className="text-2xl font-bold text-primary-dark">Iniciar sesión</h1>
-          <p className="mt-1 text-sm text-muted">Ingresa a tu cuenta de ArriendaYa</p>
+    <div className="mx-auto max-w-md py-4 sm:py-8">
+      <Card className="shadow-sm">
+        <CardHeader className="space-y-1.5">
+          <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light text-primary">
+            <Building2 className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Iniciar sesión</h1>
+          <p className="text-sm text-muted">Accede a tu cuenta de ArriendaYa para gestionar tus arriendos.</p>
         </CardHeader>
         <CardBody className="space-y-4">
           {mode === "demo" && (
@@ -64,17 +68,17 @@ function LoginForm() {
           )}
           {queryError === "auth_callback" && (
             <Alert variant="error">
-              El enlace de verificación o recuperación es inválido o expiró.
+              Este enlace venció o ya fue utilizado. Solicita uno nuevo desde &ldquo;¿Olvidaste tu contraseña?&rdquo; o vuelve a iniciar sesión.
             </Alert>
           )}
           {queryError === "profile" && (
             <Alert variant="error">
-              No se pudo verificar el perfil de tu cuenta. Inicia sesión nuevamente o contacta al administrador.
+              No pudimos cargar el perfil de tu cuenta en este momento. Vuelve a iniciar sesión o comunícate con el administrador si el problema continúa.
             </Alert>
           )}
           {queryError === "suspended" && (
             <Alert variant="error">
-              Tu cuenta se encuentra suspendida. Contacta al administrador si necesitas más información.
+              Tu cuenta está suspendida en este momento. Si crees que es un error, comunícate con el administrador.
             </Alert>
           )}
 

@@ -72,6 +72,9 @@ export interface PersonalDocumentItem {
   id: string;
   type: string;
   name: string;
-  data: string;
+  file_path?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  data?: string;
   uploaded_at: string;
 }

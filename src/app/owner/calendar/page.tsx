@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Calendar as CalendarIcon, Check, Plus, X } from "lucide-react";
-import { getBogotaTodayIso } from "@/lib/date/bogota";
+import { formatBogotaDate, getBogotaTodayIso } from "@/lib/date/bogota";
 import { Calendar, dateFnsLocalizer } from "react-big-calendar";
 import { format, getDay, parse, startOfWeek } from "date-fns";
 import { es } from "date-fns/locale";
@@ -96,6 +96,7 @@ export default function CalendarPage() {
       toast.show(res.error, "error");
       return;
     }
+    setVisits((prev) => prev.map((v) => (v.id === visitId ? { ...v, status: res.data.status } : v)));
     toast.show(status === "aprobada" ? "Visita confirmada" : "Visita cancelada", "info");
     await refresh();
   };
@@ -165,7 +166,7 @@ export default function CalendarPage() {
                     </div>
                     <p className="text-xs text-muted">
                       Solicitante: {v.name || "Interesado"} {v.phone ? `· Tel: ${v.phone}` : ""}
-                      {v.date ? ` · Fecha: ${new Date(v.date).toLocaleDateString("es-CO")}` : ""}
+                      {v.date ? ` · Fecha: ${formatBogotaDate(v.date)}` : ""}
                     </p>
                   </div>
                   {!isCanceled && (

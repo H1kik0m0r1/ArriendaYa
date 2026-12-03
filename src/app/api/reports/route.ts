@@ -1,4 +1,10 @@
-import { NextResponse } from "next/server";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { requireApiAuth } from "@/lib/auth/server-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { reportCreateSchema } from "@/modules/reports/schemas";
@@ -13,12 +19,12 @@ export async function GET() {
       .from("reports")
       .select("*")
       .order("created_at", { ascending: false });
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error) return supabaseErrorResponse(error, "No se pudieron cargar los reportes");
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
     const admin = createAdminClient();
     if (!admin || rows.length === 0) {
-      return NextResponse.json({ reports: rows });
+      return apiOk({ reports: rows });
     }
 
     const reporterIds = Array.from(
@@ -62,7 +68,7 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ reports: enriched });
+    return apiOk({ reports: enriched });
   }
 
   if (profile.role === "owner") {
@@ -73,8 +79,8 @@ export async function GET() {
         .select("*")
         .eq("reporter_id", user.id)
         .order("created_at", { ascending: false });
-      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-      return NextResponse.json({ reports: data || [] });
+      if (error) return supabaseErrorResponse(error, "No se pudieron cargar los reportes");
+      return apiOk({ reports: data || [] });
     }
 
     const { data: ownProps } = await admin
@@ -97,7 +103,7 @@ export async function GET() {
     const sorted = Array.from(merged.values()).sort((a, b) =>
       String(b.created_at || "").localeCompare(String(a.created_at || ""))
     );
-    return NextResponse.json({ reports: sorted });
+    return apiOk({ reports: sorted });
   }
 
   const { data, error } = await supabase
@@ -105,8 +111,8 @@ export async function GET() {
     .select("*")
     .eq("reporter_id", user.id)
     .order("created_at", { ascending: false });
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  return NextResponse.json({ reports: data || [] });
+  if (error) return supabaseErrorResponse(error, "No se pudieron cargar los reportes");
+  return apiOk({ reports: data || [] });
 }
 
 export async function POST(request: Request) {
@@ -114,24 +120,37 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = reportCreateSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos de reporte inválidos" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(request, reportCreateSchema, "Datos de reporte inválidos");
+  if (!parsed.ok) return parsed.response;
 
   const propertyId = parsed.data.propertyId?.trim() || null;
   if (propertyId) {
+    const invalidPropId = validateUuidParam(propertyId, "Identificador de inmueble inválido");
+    if (invalidPropId) return invalidPropId;
+
     const { data: prop } = await supabase
       .from("properties")
-      .select("id")
+      .select("id, owner_id")
       .eq("id", propertyId)
       .maybeSingle();
     if (!prop) {
-      return NextResponse.json({ error: "Propiedad reportada no encontrada" }, { status: 404 });
+      return apiError("Propiedad reportada no encontrada", 404);
+    }
+    if (prop.owner_id === user.id) {
+      return apiError("No puedes reportar tu propia propiedad", 400);
+    }
+
+    const { data: duplicate } = await supabase
+      .from("reports")
+      .select("id")
+      .eq("reporter_id", user.id)
+      .eq("target_type", "property")
+      .eq("target_id", propertyId)
+      .in("status", ["pendiente", "en_revision"])
+      .limit(1);
+
+    if (duplicate && duplicate.length > 0) {
+      return apiError("Ya tienes un reporte activo en revisión para este inmueble", 409);
     }
   }
 
@@ -149,8 +168,8 @@ export async function POST(request: Request) {
     .single();
 
   if (error || !created) {
-    return NextResponse.json({ error: error?.message || "No se pudo registrar el reporte" }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo registrar el reporte");
   }
 
-  return NextResponse.json({ report: created }, { status: 201 });
+  return apiOk({ report: created }, 201);
 }

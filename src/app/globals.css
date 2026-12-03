@@ -89,6 +89,10 @@
   --color-menu-bg: var(--menu-bg);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
   --font-sans: var(--font-inter);
 }
 

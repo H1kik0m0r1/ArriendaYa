@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import { apiError, apiOk, supabaseErrorResponse } from "@/lib/api/http";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   PRIVATE_BUCKET_RULES,
   hasValidMagicBytes,
+  isValidUuid,
   mimeToSafeExtension,
   type PrivateBucket,
 } from "@/lib/storage/private-files";
+import { formatAllowedFileTypes } from "@/lib/utils";
+import { PAYABLE_CONTRACT_STATUSES } from "@/modules/contracts/types";
 
 const ALLOWED_BUCKETS: PrivateBucket[] = [
   "request-documents",
@@ -26,33 +29,34 @@ export async function POST(request: Request) {
   const file = formData.get("file");
 
   if (!ALLOWED_BUCKETS.includes(bucketRaw as PrivateBucket)) {
-    return NextResponse.json({ error: "Bucket inválido" }, { status: 400 });
+    return apiError("El destino seleccionado para subir el archivo no es válido.", 400);
   }
   const bucket = bucketRaw as PrivateBucket;
 
   if (!(file instanceof File)) {
-    return NextResponse.json({ error: "Archivo requerido" }, { status: 400 });
+    return apiError("Selecciona un archivo antes de continuar.", 400);
   }
 
   const rules = PRIVATE_BUCKET_RULES[bucket];
+  const maxMb = Math.round(rules.maxSizeBytes / (1024 * 1024));
   if (file.size <= 0 || file.size > rules.maxSizeBytes) {
-    return NextResponse.json(
-      { error: `El archivo debe pesar entre 1 byte y ${Math.round(rules.maxSizeBytes / (1024 * 1024))}MB` },
-      { status: 400 }
+    return apiError(
+      `El archivo no puede estar vacío ni superar ${maxMb} MB. Comprímelo o elige uno más liviano.`,
+      400
     );
   }
   if (!rules.allowedMimeTypes.includes(file.type)) {
-    return NextResponse.json(
-      { error: `Formato no permitido. Permitidos: ${rules.allowedMimeTypes.join(", ")}` },
-      { status: 400 }
+    return apiError(
+      `Este formato de archivo no está permitido. Sube un archivo ${formatAllowedFileTypes(rules.allowedMimeTypes)}.`,
+      400
     );
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!hasValidMagicBytes(bytes, file.type)) {
-    return NextResponse.json(
-      { error: "El contenido del archivo no corresponde al tipo declarado" },
-      { status: 400 }
+    return apiError(
+      "El archivo parece dañado o no coincide con su formato. Guárdalo nuevamente en PDF, JPG, PNG o WEBP e inténtalo otra vez.",
+      400
     );
   }
 
@@ -61,40 +65,48 @@ export async function POST(request: Request) {
   const safeName = `${randomUUID()}.${mimeToSafeExtension(file.type)}`;
 
   if (bucket === "request-documents") {
-    if (!entityId) return NextResponse.json({ error: "Solicitud requerida" }, { status: 400 });
+    if (!entityId || !isValidUuid(entityId)) {
+      return apiError("Solicitud requerida", 400);
+    }
     const { data: reqRow } = await supabase
       .from("rental_requests")
       .select("id, tenant_id, status")
       .eq("id", entityId)
-      .single();
+      .maybeSingle();
     if (!reqRow || reqRow.tenant_id !== user.id) {
-      return NextResponse.json({ error: "No autorizado para subir documentos a esta solicitud" }, { status: 403 });
+      return apiError("No autorizado para subir documentos a esta solicitud", 403);
     }
     if (reqRow.status !== "first_accepted" && reqRow.status !== "returned") {
-      return NextResponse.json({ error: "La solicitud no está habilitada para recibir documentos" }, { status: 400 });
+      return apiError("La solicitud no está habilitada para recibir documentos", 400);
     }
     // Prefijo {request_id}/... compatible con storage.foldername(name)[1] = request_id en 0004_security_hardening.sql
     storagePath = `${reqRow.id}/${user.id}/${safeName}`;
   } else if (bucket === "payment-receipts") {
-    if (!entityId) return NextResponse.json({ error: "Contrato requerido" }, { status: 400 });
+    if (!entityId || !isValidUuid(entityId)) {
+      return apiError("Contrato requerido", 400);
+    }
     const { data: contractRow } = await supabase
       .from("contracts")
       .select("id, tenant_id, status")
       .eq("id", entityId)
-      .single();
+      .maybeSingle();
     if (!contractRow || contractRow.tenant_id !== user.id) {
-      return NextResponse.json({ error: "No autorizado para subir comprobantes a este contrato" }, { status: 403 });
+      return apiError("No autorizado para subir comprobantes a este contrato", 403);
     }
-    if (!["active", "expiring", "renewed"].includes(contractRow.status)) {
-      return NextResponse.json(
-        { error: `No se pueden subir comprobantes para un contrato en estado ${contractRow.status}` },
-        { status: 409 }
+    if (
+      !PAYABLE_CONTRACT_STATUSES.includes(
+        contractRow.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+      )
+    ) {
+      return apiError(
+        `No se pueden subir comprobantes para un contrato en estado ${contractRow.status}`,
+        409
       );
     }
     storagePath = `${user.id}/${contractRow.id}/${safeName}`;
   } else if (bucket === "identity-documents") {
     if (profile.role !== "owner") {
-      return NextResponse.json({ error: "Solo propietarios pueden subir documentos de verificación" }, { status: 403 });
+      return apiError("Solo propietarios pueden subir documentos de verificación", 403);
     }
     storagePath = `${user.id}/${safeName}`;
   }
@@ -119,8 +131,8 @@ export async function POST(request: Request) {
   }
 
   if (uploadErr) {
-    return NextResponse.json({ error: uploadErr.message }, { status: 400 });
+    return supabaseErrorResponse(uploadErr, "No se pudo subir el archivo al almacenamiento privado");
   }
 
-  return NextResponse.json({ path: storagePath });
+  return apiOk({ path: storagePath });
 }

@@ -1,10 +1,15 @@
 import { z } from "zod";
+import { isValidBogotaDate } from "@/lib/date/bogota";
 
 export const contractTermsSchema = z
   .object({
     terms: z.string().trim().min(10, "Los términos deben tener al menos 10 caracteres"),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de inicio inválida"),
-    endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha de fin inválida"),
+    startDate: z
+      .string()
+      .refine((v) => isValidBogotaDate(v), "Fecha de inicio inválida"),
+    endDate: z
+      .string()
+      .refine((v) => isValidBogotaDate(v), "Fecha de fin inválida"),
   })
   .refine((d) => d.endDate >= d.startDate, {
     message: "La fecha de fin debe ser posterior a la de inicio",
@@ -14,7 +19,10 @@ export const contractTermsSchema = z
 export type ContractTermsValues = z.infer<typeof contractTermsSchema>;
 
 export const contractSignSchema = z.object({
-  signatureDataUrl: z.string().startsWith("data:image/png;base64,", "Firma PNG inválida"),
+  signatureDataUrl: z
+    .string()
+    .max(3_000_000, "La firma excede el tamaño máximo permitido")
+    .startsWith("data:image/png;base64,", "Firma PNG inválida"),
 });
 
 export const contractLifecycleSchema = z.object({

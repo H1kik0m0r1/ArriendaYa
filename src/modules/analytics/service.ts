@@ -1,8 +1,19 @@
+import { diffBogotaDays, getBogotaTodayIso, isValidBogotaDate } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
 import { getOwnerRawAnalyticsRecords, getTenantRawDashboardRecords } from "./repository";
 import type { OwnerDashboardData, OwnerStatsData, TenantDashboardData } from "./types";
 
-const THIRTY_DAYS_MS = 30 * 86400000;
+const EXPIRING_SOON_DAYS = 30;
+
+function isContractExpiringSoon(
+  contract: { status: string; end_date: string | null },
+  todayYmd: string
+): boolean {
+  if (contract.status !== "active" || !contract.end_date || !isValidBogotaDate(contract.end_date)) {
+    return false;
+  }
+  return diffBogotaDays(todayYmd, contract.end_date) <= EXPIRING_SOON_DAYS;
+}
 
 export async function fetchOwnerDashboardData(): Promise<OwnerDashboardData | null> {
   const supabase = createClient();
@@ -18,10 +29,8 @@ export async function fetchOwnerDashboardData(): Promise<OwnerDashboardData | nu
   const available = properties.filter((p) => p.status === "published" || p.status === "draft").length;
   const pending = requests.filter((r) => r.status === "pending" || r.status === "docs_submitted").length;
   const activeContracts = contracts.filter((c) => c.status === "active").length;
-  const nowMs = Date.now();
-  const soon = contracts.filter(
-    (c) => c.status === "active" && c.end_date && new Date(c.end_date).getTime() - nowMs <= THIRTY_DAYS_MS
-  ).length;
+  const todayYmd = getBogotaTodayIso();
+  const soon = contracts.filter((c) => isContractExpiringSoon(c, todayYmd)).length;
 
   const byStatus: Record<string, number> = {};
   for (const r of requests) byStatus[r.status] = (byStatus[r.status] || 0) + 1;
@@ -88,10 +97,8 @@ export async function fetchTenantDashboardData(): Promise<TenantDashboardData | 
   const inReview = requests.filter((r) => r.status === "docs_submitted" || r.status === "returned").length;
   const docsPending = requests.filter((r) => r.status === "first_accepted" || r.status === "returned").length;
   const active = contracts.filter((c) => c.status === "active").length;
-  const nowMs = Date.now();
-  const soon = contracts.filter(
-    (c) => c.status === "active" && c.end_date && new Date(c.end_date).getTime() - nowMs <= THIRTY_DAYS_MS
-  ).length;
+  const todayYmd = getBogotaTodayIso();
+  const soon = contracts.filter((c) => isContractExpiringSoon(c, todayYmd)).length;
 
   return {
     stats: {

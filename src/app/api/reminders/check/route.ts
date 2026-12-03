@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import { diffBogotaDays, getBogotaTodayIso, isValidBogotaDate } from "@/lib/date/bogota";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   hasServerNotificationCapability,
@@ -29,13 +30,13 @@ export async function POST() {
     return NextResponse.json({ processed: 0 });
   }
 
-  const now = Date.now();
+  const todayYmd = getBogotaTodayIso();
   let processed = 0;
   const failures: string[] = [];
 
   for (const c of contracts) {
-    if (!c.end_date) continue;
-    const days = (new Date(c.end_date).getTime() - now) / (1000 * 60 * 60 * 24);
+    if (!c.end_date || !isValidBogotaDate(c.end_date)) continue;
+    const days = diffBogotaDays(todayYmd, c.end_date);
 
     if (days <= 30 && days > 7 && !c.reminder_month_sent) {
       const { data: claimed } = await admin

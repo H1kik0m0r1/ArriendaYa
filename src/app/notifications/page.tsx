@@ -10,6 +10,7 @@ import {
   markAllNotificationsAsRead,
   markNotificationAsRead,
 } from "@/modules/notifications/repository";
+import { emitUnreadNotificationsChanged } from "@/modules/notifications/unread-sync";
 import type { Notification } from "@/modules/notifications/types";
 import { Badge } from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -33,7 +34,9 @@ export default function NotificationsPage() {
         } = await supabase.auth.getUser();
         if (!user) return;
         setUserId(user.id);
-        setItems(await listUserNotifications(user.id));
+        const loaded = await listUserNotifications(user.id);
+        setItems(loaded);
+        emitUnreadNotificationsChanged({ count: loaded.filter((n) => !n.read).length });
       } finally {
         setLoading(false);
       }
@@ -41,9 +44,13 @@ export default function NotificationsPage() {
   }, []);
 
   const markRead = async (id: string) => {
+    const target = items.find((n) => n.id === id);
+    if (!target || target.read) return;
     const { error } = await markNotificationAsRead(id);
     if (!error) {
-      setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      const nextItems = items.map((n) => (n.id === id ? { ...n, read: true } : n));
+      setItems(nextItems);
+      emitUnreadNotificationsChanged({ count: nextItems.filter((n) => !n.read).length });
     }
   };
 
@@ -54,6 +61,7 @@ export default function NotificationsPage() {
     setMarkingAll(false);
     if (!error) {
       setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+      emitUnreadNotificationsChanged({ count: 0 });
     }
   };
 

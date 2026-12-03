@@ -1,5 +1,11 @@
-import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { paymentConfirmSchema } from "@/lib/validators/schemas";
 import {
@@ -7,49 +13,80 @@ import {
   insertServerNotifications,
 } from "@/lib/notifications/server-notify";
 
+const REVIEWABLE_PAYMENT_STATUSES = ["pendiente", "comprobante_enviado"] as const;
+
 export async function POST(
   request: Request,
   ctx: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiAuth(["owner", "admin"]);
+  const auth = await requireApiAuth(["owner"]);
   if (!auth.ok) return auth.response;
-  const { user, profile, supabase } = auth.ctx;
+  const { user, supabase } = auth.ctx;
   const { id } = await ctx.params;
 
-  const body = await request.json().catch(() => null);
-  const parsed = paymentConfirmSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Estado de pago inválido" }, { status: 400 });
-  }
+  const invalidId = validateUuidParam(id, "Identificador de pago inválido");
+  if (invalidId) return invalidId;
+
+  const parsed = await parseJsonBody(request, paymentConfirmSchema, "Estado de pago inválido");
+  if (!parsed.ok) return parsed.response;
 
   const { data: payment } = await supabase
     .from("payments")
-    .select("id, amount, concept, status, tenant_id, contract:contracts(id, owner_id)")
+    .select("id, amount, concept, status, tenant_id, receipt_url, contract:contracts(id, owner_id)")
     .eq("id", id)
     .single();
 
   const ownerId = (payment?.contract as { owner_id?: string } | null)?.owner_id;
-  if (!payment || (ownerId !== user.id && profile.role !== "admin")) {
-    return NextResponse.json({ error: "No autorizado para confirmar este pago" }, { status: 403 });
+  if (!payment || ownerId !== user.id) {
+    return apiError("No autorizado para confirmar este pago", 403);
   }
-  if (payment.status === "confirmado") {
-    return NextResponse.json({ error: "El pago ya fue confirmado y no puede modificarse" }, { status: 409 });
+  if (payment.status === "confirmado" || payment.status === "rechazado") {
+    return apiError(
+      `El pago está en estado final (${payment.status}) y no puede modificarse`,
+      409
+    );
+  }
+  if (
+    !REVIEWABLE_PAYMENT_STATUSES.includes(
+      payment.status as (typeof REVIEWABLE_PAYMENT_STATUSES)[number]
+    )
+  ) {
+    return apiError(
+      `El pago no se encuentra en un estado revisable (${payment.status})`,
+      409
+    );
+  }
+  if (
+    payment.status === "comprobante_enviado" &&
+    parsed.data.status === "confirmado" &&
+    (!payment.receipt_url || payment.receipt_url.trim().length === 0)
+  ) {
+    return apiError(
+      "No se puede confirmar un pago con comprobante enviado sin archivo de comprobante",
+      409
+    );
   }
   if (payment.tenant_id && !hasServerNotificationCapability()) {
-    return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY para notificar la confirmación del pago." },
-      { status: 503 }
+    return apiError(
+      "Falta SUPABASE_SERVICE_ROLE_KEY para notificar la confirmación del pago.",
+      503
     );
   }
 
   const previousStatus = payment.status;
-  const { error } = await supabase
+  const { data: updatedPayment, error } = await supabase
     .from("payments")
     .update({ status: parsed.data.status })
-    .eq("id", id);
+    .eq("id", id)
+    .in("status", [...REVIEWABLE_PAYMENT_STATUSES])
+    .select("status")
+    .maybeSingle();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo actualizar el estado del pago");
+  }
+  if (!updatedPayment) {
+    return apiError("El pago cambió de estado antes de procesarse", 409);
   }
 
   if (payment.tenant_id) {
@@ -65,9 +102,9 @@ export async function POST(
     if (!notifRes.ok) {
       const rollbackClient = createAdminClient() ?? supabase;
       await rollbackClient.from("payments").update({ status: previousStatus }).eq("id", id);
-      return NextResponse.json({ error: notifRes.error }, { status: 502 });
+      return apiError(notifRes.error, 502);
     }
   }
 
-  return NextResponse.json({ ok: true, status: parsed.data.status });
+  return apiOk({ ok: true, status: parsed.data.status });
 }

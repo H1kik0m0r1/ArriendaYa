@@ -46,10 +46,10 @@ export default function OwnerRequestsPage() {
           <div className="h-20 animate-pulse rounded-2xl bg-surface-secondary" />
           <div className="h-20 animate-pulse rounded-2xl bg-surface-secondary" />
         </div>
-      ) : requests.length === 0 ? (
+      ) : requests.length === 0 && !filter ? (
         <EmptyState
           title="No hay solicitudes"
-          message={filter ? "No hay solicitudes para el estado seleccionado." : "Aún no has recibido solicitudes para tus propiedades."}
+          message="Aún no has recibido solicitudes para tus propiedades."
         />
       ) : (
         <RequestsPipelineView

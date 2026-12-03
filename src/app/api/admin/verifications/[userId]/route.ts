@@ -1,5 +1,11 @@
-import { NextResponse } from "next/server";
 import { isMissingColumnError, requireAdminService } from "@/lib/admin/server-helpers";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { recordAuditEvent } from "@/lib/audit/server-audit";
 import { insertServerNotifications } from "@/lib/notifications/server-notify";
 import { ownerVerificationReviewSchema } from "@/modules/admin/schemas";
@@ -16,14 +22,11 @@ export async function PATCH(
   } = guard;
   const { userId } = await ctx.params;
 
-  const body = await request.json().catch(() => null);
-  const parsed = ownerVerificationReviewSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos inválidos" },
-      { status: 400 }
-    );
-  }
+  const invalidId = validateUuidParam(userId, "Identificador de propietario inválido");
+  if (invalidId) return invalidId;
+
+  const parsed = await parseJsonBody(request, ownerVerificationReviewSchema, "Datos inválidos");
+  if (!parsed.ok) return parsed.response;
 
   const { data: targetProfile } = await admin
     .from("profiles")
@@ -32,10 +35,7 @@ export async function PATCH(
     .maybeSingle();
 
   if (!targetProfile || targetProfile.role !== "owner") {
-    return NextResponse.json(
-      { error: "Propietario no encontrado para verificación" },
-      { status: 404 }
-    );
+    return apiError("Propietario no encontrado para verificación", 404);
   }
 
   const nowIso = new Date().toISOString();
@@ -67,7 +67,7 @@ export async function PATCH(
   }
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo actualizar la verificación del propietario");
   }
 
   await Promise.all([
@@ -97,5 +97,5 @@ export async function PATCH(
     ]),
   ]);
 
-  return NextResponse.json({ ok: true });
+  return apiOk({ ok: true });
 }

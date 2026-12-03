@@ -1,5 +1,11 @@
-import { NextResponse } from "next/server";
 import { isMissingColumnError, requireAdminService } from "@/lib/admin/server-helpers";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { recordAuditEvent } from "@/lib/audit/server-audit";
 import { insertServerNotifications } from "@/lib/notifications/server-notify";
 import { propertyModerationSchema } from "@/modules/admin/schemas";
@@ -16,14 +22,11 @@ export async function PATCH(
   } = guard;
   const { id } = await ctx.params;
 
-  const body = await request.json().catch(() => null);
-  const parsed = propertyModerationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos inválidos" },
-      { status: 400 }
-    );
-  }
+  const invalidId = validateUuidParam(id, "Identificador de inmueble inválido");
+  if (invalidId) return invalidId;
+
+  const parsed = await parseJsonBody(request, propertyModerationSchema, "Datos inválidos");
+  if (!parsed.ok) return parsed.response;
 
   const { data: propRaw, error: propErr } = await admin
     .from("properties")
@@ -32,10 +35,10 @@ export async function PATCH(
     .maybeSingle();
 
   if (propErr) {
-    return NextResponse.json({ error: propErr.message }, { status: 400 });
+    return supabaseErrorResponse(propErr, "No se pudo consultar el inmueble");
   }
   if (!propRaw) {
-    return NextResponse.json({ error: "Inmueble no encontrado" }, { status: 404 });
+    return apiError("Inmueble no encontrado", 404);
   }
 
   const prop = propRaw as Record<string, unknown>;
@@ -66,12 +69,12 @@ export async function PATCH(
 
   if (updateErr) {
     if (isMissingColumnError(updateErr)) {
-      return NextResponse.json(
-        { error: "Falta ejecutar la migración 0006_admin_panel.sql en Supabase para moderar inmuebles." },
-        { status: 409 }
+      return apiError(
+        "Falta ejecutar la migración 0006_admin_panel.sql en Supabase para moderar inmuebles.",
+        409
       );
     }
-    return NextResponse.json({ error: updateErr.message }, { status: 400 });
+    return supabaseErrorResponse(updateErr, "No se pudo actualizar la moderación del inmueble");
   }
 
   await Promise.all([
@@ -105,5 +108,5 @@ export async function PATCH(
     ]),
   ]);
 
-  return NextResponse.json({ ok: true, moderation_status: nextModerationStatus });
+  return apiOk({ ok: true, moderation_status: nextModerationStatus });
 }

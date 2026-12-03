@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
 import { enrichAuditLogs, requireAdminService } from "@/lib/admin/server-helpers";
-
-function csvCell(value: unknown): string {
-  const str = String(value ?? "");
-  const escaped = str.replace(/"/g, '""');
-  return `"${escaped}"`;
-}
+import { supabaseErrorResponse } from "@/lib/api/http";
+import { csvCell } from "@/lib/csv/safe-csv";
 
 export async function GET(request: Request) {
   const guard = await requireAdminService();
@@ -31,7 +27,7 @@ export async function GET(request: Request) {
     .limit(1000);
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo consultar la bitácora de auditoría");
   }
 
   const rows = (rawLogs as Array<Record<string, unknown>> | null) ?? [];

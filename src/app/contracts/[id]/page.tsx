@@ -7,11 +7,12 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, FileText, PenTool, Printer, RefreshCw } from "lucide-react";
 import type SignatureCanvasType from "react-signature-canvas";
+import { formatBogotaDate } from "@/lib/date/bogota";
 import { resolvePrivateFileUrl } from "@/lib/storage/private-files";
 import { getContractDetail } from "@/modules/contracts/repository";
 import { contractTermsSchema, type ContractTermsValues } from "@/modules/contracts/schemas";
 import { runContractLifecycleAction, saveContractTerms, signContract } from "@/modules/contracts/service";
-import type { Contract } from "@/modules/contracts/types";
+import { PAYABLE_CONTRACT_STATUSES, type Contract } from "@/modules/contracts/types";
 import type { Property } from "@/modules/properties/types";
 import { getContractStatusBadge } from "@/modules/shared/status-badges";
 import Alert from "@/components/ui/Alert";
@@ -47,6 +48,7 @@ export default function ContractDetailPage() {
   const [loading, setLoading] = useState(true);
   const [suspendOpen, setSuspendOpen] = useState(false);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [signingRole, setSigningRole] = useState<"owner" | "tenant" | null>(null);
 
   const ownerSigRef = useRef<SignatureCanvasType | null>(null);
   const tenantSigRef = useRef<SignatureCanvasType | null>(null);
@@ -126,23 +128,29 @@ export default function ContractDetailPage() {
   };
 
   const sign = async (role: "owner" | "tenant") => {
+    if (signingRole) return;
     const ref = role === "owner" ? ownerSigRef : tenantSigRef;
     if (!ref.current || ref.current.isEmpty()) {
       setMsg({ text: "Dibuja tu firma primero.", variant: "error" });
       return;
     }
-    const dataUrl = ref.current.toDataURL("image/png");
-    const res = await signContract(id, role, dataUrl);
-    if (!res.ok) {
-      setMsg({ text: res.error, variant: "error" });
-      return;
+    setSigningRole(role);
+    try {
+      const dataUrl = ref.current.toDataURL("image/png");
+      const res = await signContract(id, role, dataUrl);
+      if (!res.ok) {
+        setMsg({ text: res.error, variant: "error" });
+        return;
+      }
+      const text = res.data.finalized
+        ? "Contrato firmado y finalizado. La propiedad ha sido archivada."
+        : "Firma registrada correctamente.";
+      setMsg({ text, variant: "success" });
+      toast.show(text, "success");
+      await load();
+    } finally {
+      setSigningRole(null);
     }
-    const text = res.data.finalized
-      ? "Contrato firmado y finalizado. La propiedad ha sido archivada."
-      : "Firma registrada correctamente.";
-    setMsg({ text, variant: "success" });
-    toast.show(text, "success");
-    await load();
   };
 
   const clearSig = (role: "owner" | "tenant") => {
@@ -163,7 +171,7 @@ export default function ContractDetailPage() {
       const text =
         action === "renew"
           ? "Contrato renovado por 12 meses."
-          : "Contrato suspendido. La propiedad vuelve a estar pública.";
+          : "Contrato suspendido correctamente.";
       setMsg({ text, variant: "success" });
       toast.show(text, "success");
       setSuspendOpen(false);
@@ -264,6 +272,15 @@ export default function ContractDetailPage() {
                 {...register("endDate")}
               />
             </div>
+            {(contract.start_date || contract.end_date) && (
+              <p className="text-xs text-muted">
+                Vigencia registrada:{" "}
+                <span className="font-medium text-foreground">
+                  {contract.start_date ? formatBogotaDate(contract.start_date) : "Por definir"} –{" "}
+                  {contract.end_date ? formatBogotaDate(contract.end_date) : "Por definir"}
+                </span>
+              </p>
+            )}
             {isOwner && !isLocked && (
               <Button type="submit" variant="secondary" loading={isSubmitting}>
                 Guardar términos
@@ -308,8 +325,22 @@ export default function ContractDetailPage() {
                 }}
               />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => void sign("owner")}>Firmar</Button>
-                <Button size="sm" variant="ghost" onClick={() => clearSig("owner")}>Limpiar</Button>
+                <Button
+                  size="sm"
+                  loading={signingRole === "owner"}
+                  disabled={signingRole !== null}
+                  onClick={() => void sign("owner")}
+                >
+                  Firmar
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={signingRole !== null}
+                  onClick={() => clearSig("owner")}
+                >
+                  Limpiar
+                </Button>
               </div>
             </div>
           ) : (
@@ -348,8 +379,22 @@ export default function ContractDetailPage() {
                 }}
               />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => void sign("tenant")}>Firmar</Button>
-                <Button size="sm" variant="ghost" onClick={() => clearSig("tenant")}>Limpiar</Button>
+                <Button
+                  size="sm"
+                  loading={signingRole === "tenant"}
+                  disabled={signingRole !== null}
+                  onClick={() => void sign("tenant")}
+                >
+                  Firmar
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={signingRole !== null}
+                  onClick={() => clearSig("tenant")}
+                >
+                  Limpiar
+                </Button>
               </div>
             </div>
           ) : (
@@ -358,29 +403,32 @@ export default function ContractDetailPage() {
         </CardBody>
       </Card>
 
-      {isOwner && contract.status === "active" && (
-        <Card>
-          <CardHeader className="flex items-center gap-2">
-            <RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" />
-            <h2 className="font-semibold text-primary-dark">Renovación / Suspensión</h2>
-          </CardHeader>
-          <CardBody className="flex flex-wrap gap-3">
-            <Button onClick={() => void runLifecycle("renew")} loading={lifecycleBusy}>
-              Renovar contrato (12 meses)
-            </Button>
-            <Button variant="danger" onClick={() => setSuspendOpen(true)} disabled={lifecycleBusy}>
-              Suspender contrato
-            </Button>
-          </CardBody>
-        </Card>
-      )}
+      {isOwner &&
+        PAYABLE_CONTRACT_STATUSES.includes(
+          contract.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+        ) && (
+          <Card>
+            <CardHeader className="flex items-center gap-2">
+              <RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" />
+              <h2 className="font-semibold text-primary-dark">Renovación / Suspensión</h2>
+            </CardHeader>
+            <CardBody className="flex flex-wrap gap-3">
+              <Button onClick={() => void runLifecycle("renew")} loading={lifecycleBusy}>
+                Renovar contrato (12 meses)
+              </Button>
+              <Button variant="danger" onClick={() => setSuspendOpen(true)} disabled={lifecycleBusy}>
+                Suspender contrato
+              </Button>
+            </CardBody>
+          </Card>
+        )}
 
       <ConfirmModal
         open={suspendOpen}
         onClose={() => setSuspendOpen(false)}
         onConfirm={() => void runLifecycle("suspend")}
         title="Suspender contrato"
-        message="Esta acción finalizará el contrato activo y volverá a publicar el inmueble en el catálogo. ¿Deseas continuar?"
+        message="Esta acción finalizará el contrato vigente y liberará el inmueble (volverá a publicarse si cumple los requisitos). ¿Deseas continuar?"
         confirmLabel="Sí, suspender contrato"
         cancelLabel="Cancelar"
         variant="danger"

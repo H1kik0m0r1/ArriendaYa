@@ -9,7 +9,7 @@ const sendMessageSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(["owner", "tenant", "admin"]);
+  const auth = await requireApiAuth(["owner", "tenant"]);
   if (!auth.ok) return auth.response;
   const { user, profile, supabase } = auth.ctx;
 

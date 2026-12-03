@@ -9,6 +9,11 @@ import { useProperties, useSavedIds } from "@/hooks/useProperties";
 import { Property } from "@/lib/types";
 import { EXAMPLE_PROPERTIES } from "@/lib/examples";
 import { isDemoMode } from "@/lib/config/env";
+import {
+  formatBogotaDate,
+  getBogotaDiscountExpiryDate,
+  isBogotaDiscountActive,
+} from "@/lib/date/bogota";
 import PropertyCard from "@/components/property/PropertyCard";
 import PropertyFilters from "@/components/property/PropertyFilters";
 import { Badge } from "@/components/ui/Badge";
@@ -150,15 +155,58 @@ export default function HomePage() {
     );
   };
 
-  const discountProp = all.find(
-    (p) => (p.discount_percent || 0) > 0 && p.discount_until && new Date(p.discount_until) > new Date()
+  const hasActiveFilters = Boolean(
+    q ||
+      type ||
+      priceMin ||
+      priceMax ||
+      rentalType ||
+      petsAllowed ||
+      furnished ||
+      parkingFilter ||
+      administrationFilter ||
+      stratum ||
+      ageCategory ||
+      radius > 0
   );
+
+  const resetAllFilters = () => {
+    setQ("");
+    setType("");
+    setPriceMin("");
+    setPriceMax("");
+    setRentalType("");
+    setPetsAllowed(false);
+    setFurnished("");
+    setParkingFilter("");
+    setAdministrationFilter("");
+    setStratum("");
+    setAgeCategory("");
+    setSort("recent");
+    setRadius(0);
+    setPage(1);
+  };
+
+  const discountProp = all.find(
+    (p) => Boolean(p.discount_until) && isBogotaDiscountActive(p.discount_percent, p.discount_until)
+  );
+  const discountExpiry = discountProp
+    ? getBogotaDiscountExpiryDate(discountProp.discount_until)
+    : null;
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        eyebrow="Catálogo inmobiliario"
         title="Encuentra tu próximo espacio"
-        subtitle="Explora viviendas y espacios recreativos verificados listos para arrendar."
+        subtitle="Explora viviendas y espacios recreativos verificados listos para arrendar en Colombia."
+        actions={
+          !isLoading ? (
+            <Badge color="green" className="px-3 py-1 text-xs">
+              {total} {total === 1 ? "inmueble disponible" : "inmuebles disponibles"}
+            </Badge>
+          ) : undefined
+        }
       />
 
       <section aria-label="Filtros de búsqueda">
@@ -192,37 +240,39 @@ export default function HomePage() {
 
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setView("list")}
-            aria-pressed={view === "list"}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-              view === "list"
-                ? "bg-primary-btn text-white"
-                : "border border-border bg-card text-foreground hover:bg-primary-light/60"
-            }`}
-          >
-            <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-            <span>Lista</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setView("map")}
-            aria-pressed={view === "map"}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-              view === "map"
-                ? "bg-primary-btn text-white"
-                : "border border-border bg-card text-foreground hover:bg-primary-light/60"
-            }`}
-          >
-            <MapPin className="h-4 w-4" aria-hidden="true" />
-            <span>Mapa</span>
-          </button>
+          <div className="inline-flex rounded-xl border border-border bg-card p-1 shadow-2xs" role="group" aria-label="Modo de visualización">
+            <button
+              type="button"
+              onClick={() => setView("list")}
+              aria-pressed={view === "list"}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-sm font-medium transition-colors ${
+                view === "list"
+                  ? "bg-primary-btn text-white shadow-2xs"
+                  : "text-foreground hover:bg-surface-secondary"
+              }`}
+            >
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+              <span>Lista</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("map")}
+              aria-pressed={view === "map"}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 py-1 text-sm font-medium transition-colors ${
+                view === "map"
+                  ? "bg-primary-btn text-white shadow-2xs"
+                  : "text-foreground hover:bg-surface-secondary"
+              }`}
+            >
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              <span>Mapa</span>
+            </button>
+          </div>
           <button
             type="button"
             onClick={requestLocation}
             aria-pressed={Boolean(userLocation)}
-            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-sm font-medium transition-colors ${
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-sm font-medium transition-colors ${
               userLocation
                 ? "border-primary bg-primary-light text-primary-dark"
                 : "border-border bg-card text-foreground hover:bg-primary-light/60"
@@ -231,6 +281,11 @@ export default function HomePage() {
             <LocateFixed className="h-4 w-4" aria-hidden="true" />
             <span>{userLocation ? "Ubicación activa" : "Usar mi ubicación"}</span>
           </button>
+          {hasActiveFilters && (
+            <Button type="button" size="sm" variant="ghost" onClick={resetAllFilters}>
+              Limpiar filtros
+            </Button>
+          )}
         </div>
 
         {userLocation && (
@@ -267,10 +322,10 @@ export default function HomePage() {
               <p className="text-sm text-muted">
                 {discountProp.location} · {discountProp.area_sqm} m²
               </p>
-              {discountProp.discount_until && (
+              {discountProp.discount_until && discountExpiry && (
                 <p className="text-xs text-muted">
-                  Termina{" "}
-                  {formatDistanceToNow(new Date(discountProp.discount_until), {
+                  Vigente hasta {formatBogotaDate(discountProp.discount_until)} · Termina{" "}
+                  {formatDistanceToNow(discountExpiry, {
                     addSuffix: true,
                     locale: es,
                   })}
@@ -298,23 +353,8 @@ export default function HomePage() {
           title="No se encontraron propiedades"
           message="Prueba ajustando tus filtros de búsqueda, tipo de inmueble o rango de precios."
           action={
-            q || type || priceMin || priceMax || rentalType || petsAllowed || furnished || radius > 0 ? (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setQ("");
-                  setType("");
-                  setPriceMin("");
-                  setPriceMax("");
-                  setRentalType("");
-                  setPetsAllowed(false);
-                  setFurnished("");
-                  setSort("recent");
-                  setRadius(0);
-                  setPage(1);
-                }}
-              >
+            hasActiveFilters ? (
+              <Button type="button" variant="secondary" onClick={resetAllFilters}>
                 Restablecer filtros
               </Button>
             ) : undefined

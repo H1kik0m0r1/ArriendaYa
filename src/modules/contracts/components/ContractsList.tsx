@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, FileSignature } from "lucide-react";
+import { formatBogotaDate } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
 import { listUserContracts } from "@/modules/contracts/repository";
 import type { Contract } from "@/modules/contracts/types";
@@ -64,9 +65,11 @@ export default function ContractsList() {
                         </p>
                         <Badge color={statusBadge.color}>{statusBadge.label}</Badge>
                       </div>
-                      {c.end_date && (
+                      {(c.start_date || c.end_date) && (
                         <p className="text-xs text-muted">
-                          Vence: {new Date(c.end_date).toLocaleDateString("es-CO")}
+                          {c.start_date && <>Inicio: {formatBogotaDate(c.start_date)}</>}
+                          {c.start_date && c.end_date && " · "}
+                          {c.end_date && <>Vence: {formatBogotaDate(c.end_date)}</>}
                         </p>
                       )}
                     </div>

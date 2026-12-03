@@ -5,8 +5,12 @@ import dynamic from "next/dynamic";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PRICE_PERIODS, PROPERTY_TYPES, RENTAL_TYPES } from "@/lib/constants";
+import { toBogotaDateIso } from "@/lib/date/bogota";
 import { getCharacteristicsFormDefaults } from "@/modules/properties/characteristics";
-import { getPropertyById } from "@/modules/properties/repository";
+import {
+  getPropertyById,
+  hasBlockingContractForProperty,
+} from "@/modules/properties/repository";
 import { propertyEditSchema, type PropertyEditValues } from "@/modules/properties/schemas";
 import {
   removeOwnerPropertyImage,
@@ -42,6 +46,7 @@ export default function EditPropertyPage() {
   const [deleting, setDeleting] = useState(false);
   const [images, setImages] = useState<PropertyImage[]>([]);
   const [propertyStatus, setPropertyStatus] = useState<string>("draft");
+  const [hasBlockingContract, setHasBlockingContract] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const {
@@ -92,7 +97,8 @@ export default function EditPropertyPage() {
   const hasMax = useWatch({ control, name: "has_max_days" });
 
   useEffect(() => {
-    void getPropertyById(id).then((data) => {
+    void Promise.all([getPropertyById(id), hasBlockingContractForProperty(id)]).then(([data, locked]) => {
+      setHasBlockingContract(locked);
       if (data) {
         setImages(data.property_images || []);
         setPropertyStatus(data.status);
@@ -127,7 +133,7 @@ export default function EditPropertyPage() {
           contact_email: data.contact_email || "",
           contact_social: data.contact_social || "",
           discount_percent: String(data.discount_percent || 0),
-          discount_until: data.discount_until ? data.discount_until.slice(0, 10) : "",
+          discount_until: toBogotaDateIso(data.discount_until) || "",
           ...getCharacteristicsFormDefaults(data),
         });
       }
@@ -193,13 +199,13 @@ export default function EditPropertyPage() {
       toast.show("Un inmueble publicado debe conservar al menos 4 fotografías.", "error");
       return;
     }
-    const res = await removeOwnerPropertyImage(imageId);
+    const res = await removeOwnerPropertyImage(id, imageId);
     if (!res.ok) {
       toast.show(res.error, "error");
       return;
     }
     setImages((prev) => prev.filter((img) => img.id !== imageId));
-    toast.show("Fotografía eliminada", "info");
+    toast.show(res.data.warning || "Fotografía eliminada", res.data.warning ? "info" : "success");
   };
 
   const numericField = (name: keyof PropertyEditValues, maxLen?: number) => {
@@ -221,10 +227,16 @@ export default function EditPropertyPage() {
         title="Editar inmueble"
         subtitle="Actualiza la información de tu propiedad y notifica cambios a los solicitantes."
       />
+      {hasBlockingContract && (
+        <Alert variant="warning" className="mb-4" title="Inmueble con contrato vigente o en firma">
+          Los campos contractuales (nombre, tipo, ubicación, precio, capacidad, modalidad y condiciones) y la eliminación están bloqueados mientras exista un contrato vigente. Aún puedes actualizar datos de contacto, descripción, video y fotografías.
+        </Alert>
+      )}
       <form onSubmit={handleSubmit(onSave)} className="flex flex-col gap-4" noValidate>
-        <Input label="Nombre del lugar" required error={errors.name?.message} {...register("name")} />
+        <Input label="Nombre del lugar" required disabled={hasBlockingContract} error={errors.name?.message} {...register("name")} />
         <Select
           label="Tipo de inmueble"
+          disabled={hasBlockingContract}
           error={errors.type?.message}
           options={PROPERTY_TYPES.map((t) => ({ value: t, label: t }))}
           {...register("type")}
@@ -235,6 +247,7 @@ export default function EditPropertyPage() {
             inputMode="numeric"
             pattern="[0-9]*"
             required
+            disabled={hasBlockingContract}
             error={errors.max_people?.message}
             {...numericField("max_people")}
           />
@@ -243,20 +256,22 @@ export default function EditPropertyPage() {
             inputMode="numeric"
             pattern="[0-9]*"
             required
+            disabled={hasBlockingContract}
             error={errors.area_sqm?.message}
             {...numericField("area_sqm")}
           />
         </div>
-        <Input label="Lugar" required error={errors.location?.message} {...register("location")} />
+        <Input label="Lugar" required disabled={hasBlockingContract} error={errors.location?.message} {...register("location")} />
         <Textarea label="Descripción" rows={4} error={errors.description?.message} {...register("description")} />
         <Select
           label="Tipo de alquiler"
+          disabled={hasBlockingContract}
           error={errors.rental_type?.message}
           options={RENTAL_TYPES.map((r) => ({ value: r.value, label: r.label }))}
           {...register("rental_type")}
         />
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" {...register("has_max_days")} />
+          <input type="checkbox" disabled={hasBlockingContract} {...register("has_max_days")} />
           Tiene máximo de tiempo para alquilar
         </label>
         {hasMax && (
@@ -265,6 +280,7 @@ export default function EditPropertyPage() {
             inputMode="numeric"
             pattern="[0-9]*"
             placeholder="Ej: 365"
+            disabled={hasBlockingContract}
             error={errors.max_rental_days?.message}
             {...numericField("max_rental_days")}
           />
@@ -275,11 +291,13 @@ export default function EditPropertyPage() {
             inputMode="numeric"
             pattern="[0-9]*"
             required
+            disabled={hasBlockingContract}
             error={errors.price?.message}
             {...numericField("price")}
           />
           <Select
             label="Período"
+            disabled={hasBlockingContract}
             error={errors.price_period?.message}
             options={PRICE_PERIODS.map((p) => ({ value: p.value, label: p.label }))}
             {...register("price_period")}
@@ -313,11 +331,12 @@ export default function EditPropertyPage() {
         <Input
           label="Dirección (para mapa)"
           placeholder="Ej: Medellín, El Poblado"
+          disabled={hasBlockingContract}
           error={errors.address?.message}
           {...register("address")}
         />
         <div className="flex gap-2">
-          <Button type="button" variant="secondary" onClick={geocode} loading={geocoding}>
+          <Button type="button" variant="secondary" onClick={geocode} loading={geocoding} disabled={hasBlockingContract}>
             Buscar en mapa
           </Button>
         </div>
@@ -341,9 +360,9 @@ export default function EditPropertyPage() {
             <Input label="Área del piso (m²)" inputMode="numeric" {...numericField("floor_area")} />
             <Input label="Disponible desde" type="date" {...register("available_from")} />
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" {...register("requires_cosigner")} /> Requiere codeudor
+              <input type="checkbox" disabled={hasBlockingContract} {...register("requires_cosigner")} /> Requiere codeudor
             </label>
-            <Input label="Meses de depósito" inputMode="numeric" {...numericField("deposit_months")} />
+            <Input label="Meses de depósito" inputMode="numeric" disabled={hasBlockingContract} {...numericField("deposit_months")} />
             <Select
               label="Arrendador"
               options={[{ value: "dueño directo", label: "Dueño directo" }, { value: "inmobiliaria", label: "Inmobiliaria" }]}
@@ -352,15 +371,16 @@ export default function EditPropertyPage() {
             <Input label="Nombre del arrendador" {...register("renter_name")} />
             <Select
               label="Amoblado"
+              disabled={hasBlockingContract}
               options={[{ value: "amoblado", label: "Amoblado" }, { value: "semi", label: "Semi" }, { value: "sin amoblar", label: "Sin amoblar" }]}
               {...register("furnished")}
             />
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" {...register("pets_allowed")} /> Mascotas permitidas
+              <input type="checkbox" disabled={hasBlockingContract} {...register("pets_allowed")} /> Mascotas permitidas
             </label>
             <Input
               label="Video / recorrido (URL)"
-              placeholder="https://..."
+              placeholder="https://www.youtube.com/watch?v=..."
               error={errors.video_url?.message}
               {...register("video_url")}
             />
@@ -426,7 +446,12 @@ export default function EditPropertyPage() {
         {error && <Alert variant="error">{error}</Alert>}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={isSubmitting}>Guardar cambios</Button>
-          <Button type="button" variant="danger" onClick={() => setConfirmDeleteOpen(true)}>
+          <Button
+            type="button"
+            variant="danger"
+            disabled={hasBlockingContract}
+            onClick={() => setConfirmDeleteOpen(true)}
+          >
             Eliminar propiedad
           </Button>
         </div>

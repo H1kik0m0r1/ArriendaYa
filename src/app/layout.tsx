@@ -31,6 +31,12 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-background text-foreground antialiased">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-xl focus:bg-primary-btn focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+        >
+          Saltar al contenido principal
+        </a>
         <ThemeSync />
         <Header />
         <QueryProvider>
@@ -38,7 +44,9 @@ export default function RootLayout({
             <ReminderChecker />
             <OnboardingTour />
             <ErrorBoundary>
-              <main className="mx-auto max-w-6xl px-4 py-6 pb-20 md:pb-6">{children}</main>
+              <main id="main-content" className="mx-auto max-w-6xl px-4 py-6 pb-24 md:pb-8">
+                {children}
+              </main>
             </ErrorBoundary>
             <BottomNav />
             <NearbyChecker />

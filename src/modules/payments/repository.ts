@@ -12,7 +12,10 @@ export async function listFinancesData(role: "owner" | "tenant"): Promise<{
   if (!user) return { contracts: [], payments: [] };
 
   const filterCol = role === "owner" ? "owner_id" : "tenant_id";
-  const selectCols = role === "owner" ? "id, tenant_id, property:properties(name)" : "id, property:properties(name)";
+  const selectCols =
+    role === "owner"
+      ? "id, status, tenant_id, property:properties(name)"
+      : "id, status, property:properties(name)";
 
   const { data: cons } = await supabase
     .from("contracts")

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Calendar as CalendarIcon, Plus, X } from "lucide-react";
-import { getBogotaTodayIso } from "@/lib/date/bogota";
+import { formatBogotaDate, getBogotaTodayIso } from "@/lib/date/bogota";
 import { Calendar, dateFnsLocalizer } from "react-big-calendar";
 import { format, getDay, parse, startOfWeek } from "date-fns";
 import { es } from "date-fns/locale";
@@ -93,14 +93,16 @@ export default function TenantCalendarPage() {
 
   const confirmCancelVisit = async () => {
     if (!cancelTarget) return;
+    const targetId = cancelTarget.id;
     setCanceling(true);
-    const res = await updateVisitStatus(cancelTarget.id, "cancelada");
+    const res = await updateVisitStatus(targetId, "cancelada");
     setCanceling(false);
     setCancelTarget(null);
     if (!res.ok) {
       toast.show(res.error, "error");
       return;
     }
+    setVisits((prev) => prev.map((v) => (v.id === targetId ? { ...v, status: res.data.status } : v)));
     toast.show("Visita cancelada", "info");
     await refresh();
   };
@@ -191,7 +193,7 @@ export default function TenantCalendarPage() {
                       </div>
                       {v.date && (
                         <p className="text-xs text-muted">
-                          Fecha solicitada: {new Date(v.date).toLocaleDateString("es-CO")}
+                          Fecha solicitada: {formatBogotaDate(v.date)}
                         </p>
                       )}
                     </div>

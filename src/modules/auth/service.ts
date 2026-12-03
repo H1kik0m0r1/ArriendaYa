@@ -1,12 +1,15 @@
 import { getDataSourceMode, isDemoMode } from "@/lib/config/env";
 import { createClient } from "@/lib/supabase/client";
 import { apiJsonFetch, errResult, okResult, type ServiceResult } from "@/modules/shared/service-result";
+import { translateAuthError } from "./auth-errors";
 import {
+  deleteDemoInvitation,
   getUserRoleById,
   insertDemoInvitation,
   listDemoInvitations,
   updateOwnProfile,
 } from "./repository";
+import { computeInvitationExpiresAt } from "./invitations";
 import type {
   ForgotPasswordFormValues,
   LoginFormValues,
@@ -14,13 +17,10 @@ import type {
   RegisterFormValues,
   ResetPasswordFormValues,
 } from "./schemas";
-import type { OwnerInvitation, Role } from "./types";
+import { getHomePathForRole, type OwnerInvitation, type Role } from "./types";
 
 export function resolveHomeRouteForRole(role: Role | null): string {
-  if (role === "owner") return "/owner/dashboard";
-  if (role === "admin") return "/admin";
-  if (role === "tenant") return "/tenant/dashboard";
-  return "/";
+  return getHomePathForRole(role);
 }
 
 export async function logoutSession(): Promise<void> {
@@ -43,13 +43,10 @@ export async function loginWithPassword(
   });
 
   if (error) {
-    const msg = error.message.toLowerCase();
-    if (msg.includes("banned") || msg.includes("suspend")) {
-      return errResult("Tu cuenta está suspendida. Contacta al administrador.");
+    if (mode === "unconfigured") {
+      return errResult(error.message);
     }
-    return errResult(
-      mode === "unconfigured" ? error.message : "Correo o contraseña incorrectos"
-    );
+    return errResult(translateAuthError(error.message, "login"));
   }
 
   const userId = data.user?.id;
@@ -62,7 +59,9 @@ export async function loginWithPassword(
     const record = (rawProfile as Record<string, unknown> | null) ?? null;
     if (typeof record?.suspended_at === "string" && record.suspended_at) {
       await supabase.auth.signOut().catch(() => {});
-      return errResult("Tu cuenta está suspendida. Contacta al administrador.");
+      return errResult(
+        "Tu cuenta está suspendida en este momento. Si crees que es un error, comunícate con el administrador."
+      );
     }
     if (nextPath) {
       return okResult({ redirectTo: nextPath });
@@ -96,7 +95,15 @@ export async function registerAccount(
   });
 
   if (error) {
-    return errResult(error.message || "No se pudo crear la cuenta");
+    return errResult(translateAuthError(error.message, "register"));
+  }
+
+  // Supabase Auth puede devolver user sin identidades cuando el correo ya existe y email confirmation esta activo
+  const identities = (data.user as { identities?: unknown[] } | null)?.identities;
+  if (Array.isArray(identities) && identities.length === 0) {
+    return errResult(
+      "Este correo ya tiene una cuenta. Prueba iniciar sesión o recupera tu contraseña si no la recuerdas."
+    );
   }
 
   return okResult({
@@ -111,7 +118,7 @@ export async function requestPasswordReset(
   const { error } = await supabase.auth.resetPasswordForEmail(values.email, {
     redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
   });
-  if (error) return errResult(error.message);
+  if (error) return errResult(translateAuthError(error.message, "reset"));
   return okResult(true);
 }
 
@@ -120,7 +127,7 @@ export async function updateUserPassword(
 ): Promise<ServiceResult<true>> {
   const supabase = createClient();
   const { error } = await supabase.auth.updateUser({ password: values.password });
-  if (error) return errResult(error.message);
+  if (error) return errResult(translateAuthError(error.message, "password_update"));
   return okResult(true);
 }
 
@@ -131,10 +138,12 @@ export async function saveOwnProfile(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return errResult("No autenticado");
+  if (!user) return errResult("Tu sesión venció. Vuelve a iniciar sesión para guardar tus cambios.");
 
   const { error } = await updateOwnProfile(user.id, values.fullName, values.phone);
-  if (error) return errResult(error.message);
+  if (error) {
+    return errResult("No pudimos actualizar tu perfil en este momento. Revisa tus datos e inténtalo de nuevo.");
+  }
   return okResult(true);
 }
 
@@ -148,19 +157,44 @@ export async function fetchOwnerInvitations(): Promise<ServiceResult<OwnerInvita
 }
 
 export async function createOwnerInvitation(
-  email: string
-): Promise<ServiceResult<{ email: string }>> {
+  email: string,
+  expiresInDays?: number
+): Promise<ServiceResult<{ email: string; expires_at?: string | null }>> {
+  const normalized = email.trim().toLowerCase();
   if (isDemoMode()) {
-    const normalized = email.trim().toLowerCase();
-    const { error } = await insertDemoInvitation(normalized);
+    const expiry = computeInvitationExpiresAt(expiresInDays);
+    if (!expiry.ok) return errResult(expiry.error);
+    const { error } = await insertDemoInvitation(normalized, expiry.expiresAt);
     if (error) return errResult(error.message);
-    return okResult({ email: normalized });
+    return okResult({ email: normalized, expires_at: expiry.expiresAt });
   }
-  const res = await apiJsonFetch<{ email?: string }>("/api/admin/invitations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+  const res = await apiJsonFetch<{ email?: string; expires_at?: string | null }>(
+    "/api/admin/invitations",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        expiresInDays !== undefined ? { email: normalized, expiresInDays } : { email: normalized }
+      ),
+    }
+  );
+  if (!res.ok) return res;
+  return okResult({
+    email: res.data.email || normalized,
+    expires_at: res.data.expires_at ?? null,
+  });
+}
+
+export async function deleteOwnerInvitation(email: string): Promise<ServiceResult<true>> {
+  const normalized = email.trim().toLowerCase();
+  if (isDemoMode()) {
+    const { error } = await deleteDemoInvitation(normalized);
+    if (error) return errResult(error.message);
+    return okResult(true);
+  }
+  const res = await apiJsonFetch(`/api/admin/invitations?email=${encodeURIComponent(normalized)}`, {
+    method: "DELETE",
   });
   if (!res.ok) return res;
-  return okResult({ email: res.data.email || email });
+  return okResult(true);
 }

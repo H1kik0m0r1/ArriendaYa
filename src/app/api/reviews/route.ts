@@ -1,5 +1,11 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { getServerAuthContext, requireApiAuth } from "@/lib/auth/server-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -12,10 +18,12 @@ const reviewCreateSchema = z.object({
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const propertyId = searchParams.get("propertyId") || "";
+  const propertyId = (searchParams.get("propertyId") || "").trim();
   if (!propertyId) {
-    return NextResponse.json({ error: "propertyId requerido" }, { status: 400 });
+    return apiError("propertyId requerido", 400);
   }
+  const invalidPropId = validateUuidParam(propertyId, "Identificador de inmueble inválido");
+  if (invalidPropId) return invalidPropId;
 
   const admin = createAdminClient();
   const supabase = await createClient();
@@ -28,7 +36,7 @@ export async function GET(request: Request) {
     .order("created_at", { ascending: false });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudieron cargar las reseñas");
   }
 
   const reviewList = (rows as Array<Record<string, unknown>> | null) ?? [];
@@ -80,7 +88,7 @@ export async function GET(request: Request) {
       ? Number((reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1))
       : null;
 
-  return NextResponse.json({
+  return apiOk({
     reviews,
     averageRating: avgRating,
     canReview,
@@ -93,14 +101,8 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = reviewCreateSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Reseña inválida" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(request, reviewCreateSchema, "Reseña inválida");
+  if (!parsed.ok) return parsed.response;
 
   const { propertyId, rating, comment } = parsed.data;
 
@@ -115,9 +117,9 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   if (!contract) {
-    return NextResponse.json(
-      { error: "Solo inquilinos con un contrato asociado a este inmueble pueden publicar reseñas." },
-      { status: 403 }
+    return apiError(
+      "Solo inquilinos con un contrato asociado a este inmueble pueden publicar reseñas.",
+      403
     );
   }
 
@@ -129,10 +131,7 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   if (existing) {
-    return NextResponse.json(
-      { error: "Ya publicaste una reseña para este inmueble." },
-      { status: 409 }
-    );
+    return apiError("Ya publicaste una reseña para este inmueble.", 409);
   }
 
   const { data: created, error } = await supabase
@@ -147,11 +146,8 @@ export async function POST(request: Request) {
     .single();
 
   if (error || !created) {
-    return NextResponse.json(
-      { error: error?.message || "No se pudo guardar la reseña" },
-      { status: 400 }
-    );
+    return supabaseErrorResponse(error, "No se pudo guardar la reseña");
   }
 
-  return NextResponse.json({ review: created }, { status: 201 });
+  return apiOk({ review: created }, 201);
 }

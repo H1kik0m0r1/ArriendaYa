@@ -30,11 +30,11 @@ function PriceStepperInput({
   };
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium text-foreground">
         {label}
       </label>
-      <div className="flex items-stretch overflow-hidden rounded-lg border border-border bg-input-bg focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+      <div className="flex min-h-[40px] items-stretch overflow-hidden rounded-xl border border-border bg-input-bg transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
         <button
           type="button"
           onClick={() => adjust(-PRICE_STEP)}
@@ -166,13 +166,13 @@ export default function PropertyFilters({
     <Card>
       <CardBody className="space-y-3 p-3 sm:p-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
-          <div className="sm:col-span-2 lg:col-span-4">
-            <label htmlFor="catalog-search" className="mb-1 block text-xs font-medium text-muted">
+          <div className="flex flex-col gap-1.5 sm:col-span-2 lg:col-span-4">
+            <label htmlFor="catalog-search" className="text-sm font-medium text-foreground">
               Buscar
             </label>
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted"
                 aria-hidden="true"
               />
               <Input

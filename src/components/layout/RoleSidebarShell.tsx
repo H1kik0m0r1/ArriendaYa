@@ -24,8 +24,8 @@ import {
   X,
 } from "lucide-react";
 import { isDemoMode } from "@/lib/config/env";
-import { createClient } from "@/lib/supabase/client";
 import type { Role } from "@/lib/types";
+import { getCurrentUserProfile } from "@/modules/auth/repository";
 import { logoutSession } from "@/modules/auth/service";
 
 interface MenuItem {
@@ -135,20 +135,12 @@ export default function RoleSidebarShell({
 
   useEffect(() => {
     if (!isDemoMode()) return;
-    const supabase = createClient();
     (async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const { user, profile } = await getCurrentUserProfile();
       if (!user) {
         router.push("/login");
         return;
       }
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", user.id)
-        .single();
       if (profile?.role !== requiredRole) {
         router.push("/");
       }

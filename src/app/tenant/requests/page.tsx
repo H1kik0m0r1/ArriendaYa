@@ -47,14 +47,10 @@ export default function TenantRequestsPage() {
             <div key={i} className="h-20 animate-pulse rounded-xl border border-border bg-surface-secondary" />
           ))}
         </div>
-      ) : requests.length === 0 ? (
+      ) : requests.length === 0 && !filter ? (
         <EmptyState
           title="No tienes solicitudes"
-          message={
-            filter
-              ? "No hay solicitudes que coincidan con el estado seleccionado."
-              : "Cuando solicites una propiedad aparecerá aquí su seguimiento."
-          }
+          message="Cuando solicites una propiedad aparecerá aquí su seguimiento."
           action={
             <Link
               href="/"

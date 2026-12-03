@@ -1,5 +1,7 @@
 import { isDemoMode } from "@/lib/config/env";
+import { endOfBogotaDayIso, parseBogotaDate, toBogotaCalendarDate } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
+import { getCurrentUserProfile } from "@/modules/auth/repository";
 import { apiJsonFetch, errResult, okResult, type ServiceResult } from "@/modules/shared/service-result";
 import {
   insertCalendarEventRecord,
@@ -26,6 +28,15 @@ export interface VisitWithProperty extends VisitRecord {
   propertyName: string;
 }
 
+function safeBogotaCalendarDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  try {
+    return toBogotaCalendarDate(value);
+  } catch {
+    return null;
+  }
+}
+
 function readLocalCalendarFallback(key: string): LocalCalendarFallback[] {
   if (!isDemoMode() || typeof window === "undefined") return [];
   try {
@@ -47,15 +58,16 @@ export async function schedulePropertyVisit(
     return errResult(parsed.error.issues[0]?.message || "Datos de visita inválidos");
   }
 
+  const { user, profile } = await getCurrentUserProfile();
+  if (!user) return errResult("UNAUTHENTICATED");
+  if (user.id === ownerId) {
+    return errResult("No puedes agendar una visita en tu propia propiedad.");
+  }
+  if (profile?.role && profile.role !== "tenant") {
+    return errResult("Solo las cuentas de inquilino pueden agendar visitas.");
+  }
+
   if (!isDemoMode()) {
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return errResult("UNAUTHENTICATED");
-    if (user.id === ownerId) {
-      return errResult("No puedes agendar una visita en tu propia propiedad.");
-    }
     const res = await apiJsonFetch<{ visit?: VisitRecord }>("/api/visits", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -67,19 +79,10 @@ export async function schedulePropertyVisit(
       }),
     });
     if (!res.ok) {
-      if (res.error === "No autenticado") return errResult("UNAUTHENTICATED");
+      if (res.status === 401 || res.error === "No autenticado") return errResult("UNAUTHENTICATED");
       return res;
     }
     return okResult(true);
-  }
-
-  const supabase = createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return errResult("UNAUTHENTICATED");
-  if (user.id === ownerId) {
-    return errResult("No puedes agendar una visita en tu propia propiedad.");
   }
 
   const { error } = await insertPropertyVisit({
@@ -111,39 +114,48 @@ export async function loadOwnerCalendarData(): Promise<{
 
     for (const c of contracts) {
       const propName = propById.get(c.property_id) || "Inmueble";
-      if (c.start_date) {
-        events.push({ title: `Inicio: ${propName}`, start: new Date(c.start_date), end: new Date(c.start_date), allDay: true });
+      const startDate = safeBogotaCalendarDate(c.start_date);
+      if (startDate) {
+        events.push({ title: `Inicio: ${propName}`, start: startDate, end: startDate, allDay: true });
       }
-      if (c.end_date) {
-        events.push({ title: `Fin: ${propName}`, start: new Date(c.end_date), end: new Date(c.end_date), allDay: true });
+      const endDate = safeBogotaCalendarDate(c.end_date);
+      if (endDate) {
+        events.push({ title: `Fin: ${propName}`, start: endDate, end: endDate, allDay: true });
       }
     }
 
     for (const v of visits) {
       const propName = propById.get(v.property_id) || "Inmueble";
       visitsList.push({ ...v, propertyName: propName });
-      if (!v.date) continue;
+      const visitDate = safeBogotaCalendarDate(v.date);
+      if (!visitDate) continue;
       events.push({
         title: `Visita (${v.status}): ${propName}`,
-        start: new Date(v.date),
-        end: new Date(v.date),
+        start: visitDate,
+        end: visitDate,
         allDay: true,
       });
     }
 
     for (const ce of customEvents) {
       if (!ce.title || !ce.start) continue;
+      const startDate = safeBogotaCalendarDate(ce.start);
+      if (!startDate) continue;
+      const endDate = safeBogotaCalendarDate(ce.end || ce.start) ?? startDate;
       events.push({
         title: ce.title,
-        start: new Date(ce.start),
-        end: new Date(ce.end || ce.start),
+        start: startDate,
+        end: endDate,
         allDay: true,
       });
     }
   }
 
   for (const m of readLocalCalendarFallback("arriendaya_maintenance")) {
-    events.push({ title: m.title, start: new Date(m.start), end: new Date(m.end), allDay: true });
+    const startDate = safeBogotaCalendarDate(m.start);
+    if (!startDate) continue;
+    const endDate = safeBogotaCalendarDate(m.end || m.start) ?? startDate;
+    events.push({ title: m.title, start: startDate, end: endDate, allDay: true });
   }
 
   return { events, visits: visitsList };
@@ -180,39 +192,48 @@ export async function loadTenantCalendarData(): Promise<{
     }
 
     for (const c of contracts) {
-      if (c.start_date) {
-        events.push({ title: "Inicio de contrato", start: new Date(c.start_date), end: new Date(c.start_date), allDay: true });
+      const startDate = safeBogotaCalendarDate(c.start_date);
+      if (startDate) {
+        events.push({ title: "Inicio de contrato", start: startDate, end: startDate, allDay: true });
       }
-      if (c.end_date) {
-        events.push({ title: "Fin de contrato", start: new Date(c.end_date), end: new Date(c.end_date), allDay: true });
+      const endDate = safeBogotaCalendarDate(c.end_date);
+      if (endDate) {
+        events.push({ title: "Fin de contrato", start: endDate, end: endDate, allDay: true });
       }
     }
 
     for (const v of visits) {
       const propName = propNameMap.get(v.property_id) || "Inmueble";
       visitsList.push({ ...v, propertyName: propName });
-      if (!v.date) continue;
+      const visitDate = safeBogotaCalendarDate(v.date);
+      if (!visitDate) continue;
       events.push({
         title: `Visita (${v.status}): ${propName}`,
-        start: new Date(v.date),
-        end: new Date(v.date),
+        start: visitDate,
+        end: visitDate,
         allDay: true,
       });
     }
 
     for (const ce of customEvents) {
       if (!ce.title || !ce.start) continue;
+      const startDate = safeBogotaCalendarDate(ce.start);
+      if (!startDate) continue;
+      const endDate = safeBogotaCalendarDate(ce.end || ce.start) ?? startDate;
       events.push({
         title: ce.title,
-        start: new Date(ce.start),
-        end: new Date(ce.end || ce.start),
+        start: startDate,
+        end: endDate,
         allDay: true,
       });
     }
   }
 
   for (const e of readLocalCalendarFallback("arriendaya_tenant_events")) {
-    events.push({ title: e.title, start: new Date(e.start), end: new Date(e.end), allDay: true });
+    const startDate = safeBogotaCalendarDate(e.start);
+    if (!startDate) continue;
+    const endDate = safeBogotaCalendarDate(e.end || e.start) ?? startDate;
+    events.push({ title: e.title, start: startDate, end: endDate, allDay: true });
   }
 
   return { events, visits: visitsList };
@@ -225,8 +246,22 @@ export async function loadTenantCalendarEvents(): Promise<CalendarDisplayEvent[]
 
 export async function updateVisitStatus(
   visitId: string,
-  status: "aprobada" | "cancelada"
+  status: "aprobada" | "rechazada" | "reprogramada" | "completada" | "cancelada",
+  date?: string
 ): Promise<ServiceResult<VisitRecord>> {
+  if (!isDemoMode()) {
+    const res = await apiJsonFetch<{ visit?: VisitRecord }>(`/api/visits/${visitId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(date ? { status, date } : { status }),
+    });
+    if (!res.ok) return res;
+    if (!res.data.visit) {
+      return errResult("No se recibió la visita actualizada");
+    }
+    return okResult(res.data.visit);
+  }
+
   const { data, error } = await updateVisitStatusRecord(visitId, status);
   if (error || !data) {
     return errResult(error?.message || "No se pudo actualizar el estado de la visita");
@@ -252,8 +287,8 @@ export async function createCalendarEvent(
     if (!res.ok) return res;
     return okResult({
       title: parsed.data.title,
-      start: new Date(`${parsed.data.start}T00:00:00-05:00`),
-      end: new Date(`${parsed.data.end}T00:00:00-05:00`),
+      start: toBogotaCalendarDate(parsed.data.start),
+      end: toBogotaCalendarDate(parsed.data.end),
       allDay: true,
     });
   }
@@ -268,16 +303,16 @@ export async function createCalendarEvent(
     user_id: user.id,
     type: eventType,
     title: parsed.data.title,
-    start: new Date(`${parsed.data.start}T00:00:00-05:00`).toISOString(),
-    end: new Date(`${parsed.data.end}T23:59:59-05:00`).toISOString(),
+    start: parseBogotaDate(parsed.data.start).toISOString(),
+    end: endOfBogotaDayIso(parsed.data.end),
   });
 
   if (error) return errResult(error.message);
 
   return okResult({
     title: parsed.data.title,
-    start: new Date(`${parsed.data.start}T00:00:00-05:00`),
-    end: new Date(`${parsed.data.end}T00:00:00-05:00`),
+    start: toBogotaCalendarDate(parsed.data.start),
+    end: toBogotaCalendarDate(parsed.data.end),
     allDay: true,
   });
 }

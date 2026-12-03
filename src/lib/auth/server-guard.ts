@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isDemoMode, isSupabaseConfigured } from "@/lib/config/env";
-import type { Role } from "@/lib/types";
+import { getHomePathForRole as resolveRoleHome, type Role } from "@/modules/auth/types";
 
 export interface AuthenticatedContext {
   user: { id: string; email: string | null; banned_until?: string | null };
@@ -58,9 +58,7 @@ export async function getServerAuthContext(): Promise<AuthenticatedContext | nul
 }
 
 export function getHomePathForRole(role: Role): string {
-  if (role === "owner") return "/owner/dashboard";
-  if (role === "admin") return "/admin";
-  return "/tenant/dashboard";
+  return resolveRoleHome(role);
 }
 
 export async function requirePageRole(allowedRoles: Role[]) {
@@ -90,7 +88,7 @@ export async function requireApiAuth(
     return {
       ok: false,
       response: NextResponse.json(
-        { error: "Supabase no está configurado en el servidor." },
+        { error: "El servicio no está disponible en este momento. Inténtalo de nuevo más tarde." },
         { status: 503 }
       ),
     };
@@ -100,7 +98,10 @@ export async function requireApiAuth(
   if (!ctx) {
     return {
       ok: false,
-      response: NextResponse.json({ error: "No autenticado" }, { status: 401 }),
+      response: NextResponse.json(
+        { error: "Tu sesión venció o no has iniciado sesión. Vuelve a iniciar sesión para continuar." },
+        { status: 401 }
+      ),
     };
   }
 
@@ -109,7 +110,7 @@ export async function requireApiAuth(
       ok: false,
       response: NextResponse.json(
         {
-          error: "Tu cuenta está suspendida. Contacta al administrador.",
+          error: "Tu cuenta está suspendida en este momento. Si crees que es un error, comunícate con el administrador.",
           code: "ACCOUNT_SUSPENDED",
         },
         { status: 403 }
@@ -120,7 +121,10 @@ export async function requireApiAuth(
   if (allowedRoles && !allowedRoles.includes(ctx.profile.role)) {
     return {
       ok: false,
-      response: NextResponse.json({ error: "No autorizado para esta operación" }, { status: 403 }),
+      response: NextResponse.json(
+        { error: "Esta acción no está disponible para tu tipo de cuenta." },
+        { status: 403 }
+      ),
     };
   }
 

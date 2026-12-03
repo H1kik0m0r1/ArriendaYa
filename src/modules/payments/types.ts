@@ -13,6 +13,7 @@ export interface PaymentItem {
 
 export interface ContractOption {
   id: string;
+  status?: string;
   tenant_id?: string;
   property?: { name?: string } | null;
 }

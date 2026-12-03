@@ -1,5 +1,11 @@
-import { NextResponse } from "next/server";
 import { isMissingColumnError, requireAdminService } from "@/lib/admin/server-helpers";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
 import { recordAuditEvent } from "@/lib/audit/server-audit";
 import { insertServerNotifications } from "@/lib/notifications/server-notify";
 import { userStatusActionSchema } from "@/modules/admin/schemas";
@@ -16,14 +22,11 @@ export async function PATCH(
   } = guard;
   const { id } = await ctx.params;
 
-  const body = await request.json().catch(() => null);
-  const parsed = userStatusActionSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos inválidos" },
-      { status: 400 }
-    );
-  }
+  const invalidId = validateUuidParam(id, "Identificador de usuario inválido");
+  if (invalidId) return invalidId;
+
+  const parsed = await parseJsonBody(request, userStatusActionSchema, "Datos inválidos");
+  if (!parsed.ok) return parsed.response;
 
   const { data: targetRaw, error: targetErr } = await admin
     .from("profiles")
@@ -32,10 +35,10 @@ export async function PATCH(
     .maybeSingle();
 
   if (targetErr) {
-    return NextResponse.json({ error: targetErr.message }, { status: 400 });
+    return supabaseErrorResponse(targetErr, "No se pudo consultar el usuario");
   }
   if (!targetRaw) {
-    return NextResponse.json({ error: "Usuario no encontrado" }, { status: 404 });
+    return apiError("Usuario no encontrado", 404);
   }
 
   const target = targetRaw as Record<string, unknown>;
@@ -52,9 +55,9 @@ export async function PATCH(
       result: "denied",
       details: { reason: "self_action_blocked" },
     });
-    return NextResponse.json(
-      { error: "Un administrador no puede suspender ni reactivar su propia cuenta." },
-      { status: 400 }
+    return apiError(
+      "Un administrador no puede suspender ni reactivar su propia cuenta.",
+      400
     );
   }
 
@@ -78,9 +81,9 @@ export async function PATCH(
         result: "denied",
         details: { reason: "last_active_admin_protected" },
       });
-      return NextResponse.json(
-        { error: "No se puede suspender al último administrador activo de la plataforma." },
-        { status: 409 }
+      return apiError(
+        "No se puede suspender al último administrador activo de la plataforma.",
+        409
       );
     }
   }
@@ -102,12 +105,12 @@ export async function PATCH(
 
   if (updateErr) {
     if (isMissingColumnError(updateErr)) {
-      return NextResponse.json(
-        { error: "Falta ejecutar la migración 0006_admin_panel.sql en Supabase para suspender cuentas en base de datos." },
-        { status: 409 }
+      return apiError(
+        "Falta ejecutar la migración 0006_admin_panel.sql en Supabase para suspender cuentas en base de datos.",
+        409
       );
     }
-    return NextResponse.json({ error: updateErr.message }, { status: 400 });
+    return supabaseErrorResponse(updateErr, "No se pudo actualizar el estado del usuario");
   }
 
   // Sincronizar bloqueo/desbloqueo en Supabase Auth
@@ -134,10 +137,7 @@ export async function PATCH(
       result: "error",
       details: { auth_sync_failed: authBanErr.message },
     });
-    return NextResponse.json(
-      { error: `No se pudo sincronizar el estado en Supabase Auth: ${authBanErr.message}` },
-      { status: 502 }
-    );
+    return apiError("No se pudo sincronizar el estado en Supabase Auth.", 502);
   }
 
   await Promise.all([
@@ -167,5 +167,5 @@ export async function PATCH(
     ]),
   ]);
 
-  return NextResponse.json({ ok: true, suspended_at: nextSuspendedAt });
+  return apiOk({ ok: true, suspended_at: nextSuspendedAt });
 }

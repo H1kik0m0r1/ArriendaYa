@@ -4,7 +4,7 @@ import { useRef, useState, type ComponentProps, type ComponentType, type Ref } f
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type SignatureCanvasType from "react-signature-canvas";
-import { createClient } from "@/lib/supabase/client";
+import { getCurrentUserProfile } from "@/modules/auth/repository";
 import { createRentalRequestSchema } from "@/modules/rental-requests/schemas";
 import { createRentalRequest } from "@/modules/rental-requests/service";
 import Alert from "@/components/ui/Alert";
@@ -46,10 +46,7 @@ export default function RequestButton({ propertyId, ownerId }: { propertyId: str
     setFormError("");
     setCheckingAuth(true);
     try {
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      const { user, profile } = await getCurrentUserProfile();
       if (!user) {
         router.push("/login");
         return;
@@ -58,11 +55,6 @@ export default function RequestButton({ propertyId, ownerId }: { propertyId: str
         setInlineMsg("No puedes solicitar tu propia propiedad.");
         return;
       }
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name, phone, role")
-        .eq("id", user.id)
-        .maybeSingle();
 
       if (profile?.role && profile.role !== "tenant") {
         setInlineMsg("Solo las cuentas de inquilino pueden enviar solicitudes de arriendo.");

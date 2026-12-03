@@ -1,4 +1,5 @@
 import { isDemoMode } from "@/lib/config/env";
+import { endOfBogotaDayIso } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
 import { validateFile } from "@/lib/utils";
 import { apiJsonFetch, errResult, okResult, type ServiceResult } from "@/modules/shared/service-result";
@@ -6,6 +7,7 @@ import {
   addPropertyToSavedListRecord,
   deletePropertyById,
   deletePropertyImageRecord,
+  deleteSavedListRecord,
   insertProperty,
   insertPropertyImageRecord,
   insertSavedList,
@@ -14,6 +16,7 @@ import {
   listSavedListsByUser,
   listSavedPropertiesWithImages,
   removePropertyFromSavedListRecord,
+  renameSavedListRecord,
   updatePropertyById,
   updatePropertyStatusById,
 } from "./repository";
@@ -160,7 +163,7 @@ export async function savePropertyUpdates(
       contact_email: values.contact_email || null,
       contact_social: values.contact_social || null,
       discount_percent: values.discount_percent ? Number(values.discount_percent) : 0,
-      discount_until: values.discount_until ? new Date(values.discount_until).toISOString() : null,
+      discount_until: values.discount_until ? endOfBogotaDayIso(values.discount_until) : null,
     });
     if (error) return errResult(error.message);
     return okResult(true);
@@ -200,7 +203,7 @@ export async function savePropertyUpdates(
       contact_email: values.contact_email || null,
       contact_social: values.contact_social || null,
       discount_percent: values.discount_percent ? Number(values.discount_percent) : 0,
-      discount_until: values.discount_until ? new Date(values.discount_until).toISOString() : null,
+      discount_until: values.discount_until ? endOfBogotaDayIso(values.discount_until) : null,
     }),
   });
   if (!saveRes.ok) return saveRes;
@@ -352,10 +355,25 @@ export async function uploadOwnerPropertyImage(
   return okResult(row as PropertyImage);
 }
 
-export async function removeOwnerPropertyImage(imageId: string): Promise<ServiceResult<true>> {
-  const { error } = await deletePropertyImageRecord(imageId);
-  if (error) return errResult(error.message);
-  return okResult(true);
+export async function removeOwnerPropertyImage(
+  propertyId: string,
+  imageId: string
+): Promise<ServiceResult<{ storageDeleted?: boolean; warning?: string }>> {
+  if (isDemoMode()) {
+    const { error } = await deletePropertyImageRecord(imageId);
+    if (error) return errResult(error.message);
+    return okResult({ storageDeleted: false });
+  }
+
+  const res = await apiJsonFetch<{ ok?: boolean; storageDeleted?: boolean; warning?: string }>(
+    `/api/properties/${propertyId}/images/${imageId}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) return res;
+  return okResult({
+    storageDeleted: res.data.storageDeleted,
+    warning: res.data.warning,
+  });
 }
 
 export async function createTenantSavedList(name: string): Promise<ServiceResult<SavedPropertyList>> {
@@ -374,4 +392,37 @@ export async function createTenantSavedList(name: string): Promise<ServiceResult
     return errResult(error?.message || "No se pudo crear la lista");
   }
   return okResult(data as SavedPropertyList);
+}
+
+export async function renameTenantSavedList(
+  listId: string,
+  name: string
+): Promise<ServiceResult<SavedPropertyList>> {
+  const trimmed = name.trim();
+  if (trimmed.length < 2 || trimmed.length > 60) {
+    return errResult("El nombre debe tener entre 2 y 60 caracteres");
+  }
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return errResult("No autenticado");
+
+  const { data, error } = await renameSavedListRecord(listId, user.id, trimmed);
+  if (error || !data) {
+    return errResult(error?.message || "No se pudo renombrar la lista");
+  }
+  return okResult(data as SavedPropertyList);
+}
+
+export async function deleteTenantSavedList(listId: string): Promise<ServiceResult<true>> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return errResult("No autenticado");
+
+  const { error } = await deleteSavedListRecord(listId, user.id);
+  if (error) return errResult(error.message);
+  return okResult(true);
 }

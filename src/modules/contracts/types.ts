@@ -3,6 +3,21 @@ import type { Property } from "@/modules/properties/types";
 
 export type ContractStatus = "pending_signatures" | "active" | "expiring" | "suspended" | "renewed";
 
+/** Estados que bloquean la creación de un nuevo contrato o eliminación del inmueble. */
+export const BLOCKING_CONTRACT_STATUSES: readonly ContractStatus[] = [
+  "pending_signatures",
+  "active",
+  "expiring",
+  "renewed",
+] as const;
+
+/** Estados en los que el contrato admite registro de pagos y carga de comprobantes. */
+export const PAYABLE_CONTRACT_STATUSES: readonly ContractStatus[] = [
+  "active",
+  "expiring",
+  "renewed",
+] as const;
+
 export interface Contract {
   id: string;
   request_id: string | null;

@@ -1,7 +1,46 @@
 import { isDemoMode } from "@/lib/config/env";
 import { createClient } from "@/lib/supabase/client";
 
-export type PrivateBucket = "request-documents" | "signatures" | "payment-receipts" | "identity-documents";
+export const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const UUID_DOCUMENT_FILENAME_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg|jpeg|png|webp)$/i;
+
+export const UUID_PNG_FILENAME_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i;
+
+const SAFE_STORAGE_SEGMENT_REGEX = /^[a-zA-Z0-9._-]+$/;
+
+export function isValidUuid(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
+export function isSafeStoragePath(path: string, minSegments = 2): boolean {
+  if (
+    !path ||
+    path.startsWith("/") ||
+    path.includes("..") ||
+    path.includes("\\") ||
+    path.includes("%") ||
+    path.includes("\0") ||
+    path.includes("//")
+  ) {
+    return false;
+  }
+  const parts = path.split("/");
+  return (
+    parts.length >= minSegments &&
+    parts.every((seg) => seg.length > 0 && SAFE_STORAGE_SEGMENT_REGEX.test(seg))
+  );
+}
+
+export type PrivateBucket =
+  | "request-documents"
+  | "signatures"
+  | "payment-receipts"
+  | "identity-documents"
+  | "personal-documents";
 
 export const PRIVATE_BUCKET_RULES: Record<
   PrivateBucket,
@@ -20,6 +59,10 @@ export const PRIVATE_BUCKET_RULES: Record<
     allowedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
   },
   "identity-documents": {
+    maxSizeBytes: 10 * 1024 * 1024,
+    allowedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+  },
+  "personal-documents": {
     maxSizeBytes: 10 * 1024 * 1024,
     allowedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
   },
@@ -65,6 +108,38 @@ export function hasValidMagicBytes(bytes: Uint8Array, mime: string): boolean {
     );
   }
   return false;
+}
+
+const MAX_SIGNATURE_BASE64_LENGTH =
+  Math.ceil((PRIVATE_BUCKET_RULES.signatures.maxSizeBytes * 4) / 3) + 64;
+
+/**
+ * Decodifica y valida una firma PNG en formato Data URL (`data:image/png;base64,...`),
+ * verificando tamaño máximo (2 MB) y magic bytes PNG antes de tocar Storage.
+ */
+export function decodeSignaturePngDataUrl(
+  dataUrl: string
+): { ok: true; bytes: Uint8Array } | { ok: false; error: string } {
+  const base64Data = dataUrl.replace(/^data:image\/png;base64,/, "");
+  if (base64Data.length === 0 || base64Data.length > MAX_SIGNATURE_BASE64_LENGTH) {
+    return { ok: false, error: "Tamaño de firma inválido" };
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(Buffer.from(base64Data, "base64"));
+  } catch {
+    return { ok: false, error: "Firma PNG inválida" };
+  }
+
+  if (bytes.length === 0 || bytes.length > PRIVATE_BUCKET_RULES.signatures.maxSizeBytes) {
+    return { ok: false, error: "Tamaño de firma inválido" };
+  }
+  if (!hasValidMagicBytes(bytes, "image/png")) {
+    return { ok: false, error: "La firma debe ser una imagen PNG válida" };
+  }
+
+  return { ok: true, bytes };
 }
 
 /**

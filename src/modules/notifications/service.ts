@@ -1,4 +1,5 @@
 import { isDemoMode, isSupabaseConfigured } from "@/lib/config/env";
+import { diffBogotaDays, getBogotaTodayIso, isValidBogotaDate } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
 
 export async function syncRenewalReminders(): Promise<void> {
@@ -26,10 +27,10 @@ export async function syncRenewalReminders(): Promise<void> {
     .eq("status", "active");
   if (!contracts) return;
 
-  const now = Date.now();
+  const todayYmd = getBogotaTodayIso();
   for (const c of contracts) {
-    if (!c.end_date) continue;
-    const days = (new Date(c.end_date).getTime() - now) / (1000 * 60 * 60 * 24);
+    if (!c.end_date || !isValidBogotaDate(c.end_date)) continue;
+    const days = diffBogotaDays(todayYmd, c.end_date);
     if (days <= 30 && days > 7 && !c.reminder_month_sent) {
       await supabase.from("contracts").update({ reminder_month_sent: true }).eq("id", c.id);
       await supabase.from("notifications").insert([

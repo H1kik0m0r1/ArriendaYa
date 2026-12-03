@@ -99,16 +99,25 @@ export default function BottomNav() {
       className="fixed bottom-0 left-0 right-0 z-40 flex justify-around border-t border-border bg-menu-bg/95 py-2 backdrop-blur md:hidden"
     >
       {items.map((it) => {
-        const active = pathname === it.href;
+        const active =
+          it.href === "/"
+            ? pathname === "/"
+            : pathname === it.href || pathname.startsWith(`${it.href}/`);
         return (
           <Link
             key={it.href}
             href={it.href}
             aria-current={active ? "page" : undefined}
-            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 text-[11px] font-medium ${
-              active ? "text-primary" : "text-muted hover:text-foreground"
+            className={`relative flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+              active ? "font-semibold text-primary" : "text-muted hover:text-foreground"
             }`}
           >
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 h-0.5 w-8 rounded-full bg-primary"
+              />
+            )}
             <NavIcon icon={it.icon} />
             <span className="truncate">{it.label}</span>
           </Link>

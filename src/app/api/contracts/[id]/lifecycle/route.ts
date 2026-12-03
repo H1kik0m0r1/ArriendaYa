@@ -1,31 +1,45 @@
-import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import {
+  apiError,
+  apiOk,
+  parseJsonBody,
+  supabaseErrorResponse,
+  validateUuidParam,
+} from "@/lib/api/http";
+import {
+  addMonthsBogota,
+  formatBogotaDate,
+  getBogotaTodayIso,
+  isValidBogotaDate,
+} from "@/lib/date/bogota";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { contractLifecycleSchema } from "@/lib/validators/schemas";
 import {
   hasServerNotificationCapability,
   insertServerNotifications,
 } from "@/lib/notifications/server-notify";
+import { PAYABLE_CONTRACT_STATUSES } from "@/modules/contracts/types";
+import { MIN_PHOTOS_TO_PUBLISH } from "@/modules/properties/payload";
 
 export async function POST(
   request: Request,
   ctx: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireApiAuth(["owner", "admin"]);
+  const auth = await requireApiAuth(["owner"]);
   if (!auth.ok) return auth.response;
-  const { user, profile, supabase } = auth.ctx;
+  const { user, supabase } = auth.ctx;
   const { id } = await ctx.params;
 
-  const body = await request.json().catch(() => null);
-  const parsed = contractLifecycleSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Acción inválida" }, { status: 400 });
-  }
+  const invalidId = validateUuidParam(id, "Identificador de contrato inválido");
+  if (invalidId) return invalidId;
+
+  const parsed = await parseJsonBody(request, contractLifecycleSchema, "Acción inválida");
+  if (!parsed.ok) return parsed.response;
 
   if (!hasServerNotificationCapability()) {
-    return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY para notificar cambios del contrato." },
-      { status: 503 }
+    return apiError(
+      "Falta SUPABASE_SERVICE_ROLE_KEY para notificar cambios del contrato.",
+      503
     );
   }
 
@@ -33,24 +47,30 @@ export async function POST(
     .from("contracts")
     .select("id, owner_id, tenant_id, property_id, end_date, status, reminder_month_sent, reminder_week_sent")
     .eq("id", id)
-    .single();
+    .maybeSingle();
 
   if (!contract) {
-    return NextResponse.json({ error: "Contrato no encontrado" }, { status: 404 });
+    return apiError("Contrato no encontrado", 404);
   }
-  if (contract.owner_id !== user.id && profile.role !== "admin") {
-    return NextResponse.json({ error: "No autorizado" }, { status: 403 });
+  if (contract.owner_id !== user.id) {
+    return apiError("Solo el propietario del contrato puede renovarlo o suspenderlo", 403);
   }
-  if (contract.status !== "active" && contract.status !== "expiring") {
-    return NextResponse.json({ error: "Solo contratos activos pueden renovarse o suspenderse" }, { status: 409 });
+  if (
+    !PAYABLE_CONTRACT_STATUSES.includes(
+      contract.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+    )
+  ) {
+    return apiError("Solo contratos activos, próximos a vencer o renovados pueden gestionarse", 409);
   }
 
   if (parsed.data.action === "renew") {
-    const baseDate = contract.end_date ? new Date(contract.end_date) : new Date();
-    baseDate.setMonth(baseDate.getMonth() + 12);
-    const newEnd = baseDate.toISOString().slice(0, 10);
+    const baseYmd =
+      contract.end_date && isValidBogotaDate(contract.end_date)
+        ? contract.end_date
+        : getBogotaTodayIso();
+    const newEnd = addMonthsBogota(baseYmd, 12);
 
-    const { error } = await supabase
+    const { data: updatedRenew, error } = await supabase
       .from("contracts")
       .update({
         end_date: newEnd,
@@ -58,15 +78,18 @@ export async function POST(
         reminder_week_sent: false,
         status: "active",
       })
-      .eq("id", id);
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+    if (error) return supabaseErrorResponse(error, "No se pudo renovar el contrato");
+    if (!updatedRenew) return apiError("No se pudo aplicar la renovación del contrato", 409);
 
     const notifRes = await insertServerNotifications([
       {
         user_id: contract.tenant_id,
         type: "contract_renewed",
         title: "Contrato renovado",
-        message: `Tu contrato fue renovado hasta ${newEnd}.`,
+        message: `Tu contrato fue renovado hasta ${formatBogotaDate(newEnd)}.`,
         link: `/contracts/${contract.id}`,
       },
     ]);
@@ -84,30 +107,54 @@ export async function POST(
 
       if (rollbackErr) {
         console.error("[contracts/lifecycle] Error revirtiendo renovación:", rollbackErr.message);
-        return NextResponse.json(
-          {
-            error: `Falló la notificación (${notifRes.error}) y tampoco se pudo revertir la renovación (${rollbackErr.message}).`,
-            rolledBack: false,
-          },
-          { status: 502 }
+        return apiError(
+          `Falló la notificación (${notifRes.error}) y tampoco se pudo revertir la renovación.`,
+          502,
+          { rolledBack: false }
         );
       }
 
-      return NextResponse.json({ error: notifRes.error, rolledBack: true }, { status: 502 });
+      return apiError(notifRes.error, 502, { rolledBack: true });
     }
 
-    return NextResponse.json({ ok: true, endDate: newEnd });
+    return apiOk({ ok: true, endDate: newEnd });
   }
 
-  const { error: suspErr } = await supabase
+  // Al suspender, determinar si el inmueble puede republicarse o debe pasar a paused
+  // (ej. si tiene moderación administrativa vigente o menos de 4 fotografías)
+  const [{ data: propMeta }, { count: photoCount }] = await Promise.all([
+    supabase
+      .from("properties")
+      .select("id, moderation_status")
+      .eq("id", contract.property_id)
+      .maybeSingle(),
+    supabase
+      .from("property_images")
+      .select("id", { count: "exact", head: true })
+      .eq("property_id", contract.property_id),
+  ]);
+
+  const moderationStatus =
+    typeof (propMeta as { moderation_status?: string } | null)?.moderation_status === "string"
+      ? (propMeta as { moderation_status?: string }).moderation_status
+      : "active";
+  const nextPropertyStatus =
+    moderationStatus === "active" && (photoCount ?? 0) >= MIN_PHOTOS_TO_PUBLISH
+      ? "published"
+      : "paused";
+
+  const { data: updatedSusp, error: suspErr } = await supabase
     .from("contracts")
     .update({ status: "suspended" })
-    .eq("id", id);
-  if (suspErr) return NextResponse.json({ error: suspErr.message }, { status: 400 });
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (suspErr) return supabaseErrorResponse(suspErr, "No se pudo suspender el contrato");
+  if (!updatedSusp) return apiError("No se pudo aplicar la suspensión del contrato", 409);
 
   const { error: propErr } = await supabase
     .from("properties")
-    .update({ status: "published" })
+    .update({ status: nextPropertyStatus })
     .eq("id", contract.property_id);
 
   if (propErr) {
@@ -116,9 +163,11 @@ export async function POST(
     if (rbErr) {
       console.error("[contracts/lifecycle] Error revirtiendo suspensión tras fallo en inmueble:", rbErr.message);
     }
-    return NextResponse.json(
-      { error: rbErr ? `${propErr.message} (falló reversión del contrato: ${rbErr.message})` : propErr.message, rolledBack: !rbErr },
-      { status: 400 }
+    return supabaseErrorResponse(
+      propErr,
+      "No se pudo actualizar el inmueble al suspender el contrato",
+      400,
+      { rolledBack: !rbErr }
     );
   }
 
@@ -138,16 +187,14 @@ export async function POST(
     const { error: conRbErr } = await rollbackClient.from("contracts").update({ status: contract.status }).eq("id", id);
     if (propRbErr || conRbErr) {
       console.error("[contracts/lifecycle] Error revirtiendo suspensión:", propRbErr?.message, conRbErr?.message);
-      return NextResponse.json(
-        {
-          error: `Falló la notificación (${notifRes.error}) y la reversión fue incompleta.`,
-          rolledBack: false,
-        },
-        { status: 502 }
+      return apiError(
+        `Falló la notificación (${notifRes.error}) y la reversión fue incompleta.`,
+        502,
+        { rolledBack: false }
       );
     }
-    return NextResponse.json({ error: notifRes.error, rolledBack: true }, { status: 502 });
+    return apiError(notifRes.error, 502, { rolledBack: true });
   }
 
-  return NextResponse.json({ ok: true });
+  return apiOk({ ok: true, propertyStatus: nextPropertyStatus });
 }

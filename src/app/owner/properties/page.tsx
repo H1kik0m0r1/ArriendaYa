@@ -3,7 +3,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Copy, Edit, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { listOwnerProperties } from "@/modules/properties/repository";
+import {
+  listOwnerBlockingContractPropertyIds,
+  listOwnerProperties,
+} from "@/modules/properties/repository";
 import { changeOwnerPropertyStatus, duplicateOwnerProperty } from "@/modules/properties/service";
 import type { Property, PropertyStatus } from "@/modules/properties/types";
 import { getPropertyStatusBadge } from "@/modules/shared/status-badges";
@@ -15,6 +18,7 @@ import { useToast } from "@/components/ui/Toast";
 
 export default function OwnerPropertiesPage() {
   const [properties, setProperties] = useState<Property[]>([]);
+  const [blockingContractPropIds, setBlockingContractPropIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const toast = useToast();
 
@@ -28,7 +32,12 @@ export default function OwnerPropertiesPage() {
         setLoading(false);
         return;
       }
-      setProperties(await listOwnerProperties(user.id));
+      const [propsList, lockedIds] = await Promise.all([
+        listOwnerProperties(user.id),
+        listOwnerBlockingContractPropertyIds(user.id),
+      ]);
+      setProperties(propsList);
+      setBlockingContractPropIds(lockedIds);
       setLoading(false);
     })();
   }, []);
@@ -93,6 +102,7 @@ export default function OwnerPropertiesPage() {
           {properties.map((p) => {
             const badge = getPropertyStatusBadge(p.status);
             const isModerated = Boolean(p.moderation_status && p.moderation_status !== "active");
+            const hasActiveContract = blockingContractPropIds.has(p.id);
             const photoCount = p.property_images?.length ?? 0;
             const missingPhotos = Math.max(0, 4 - photoCount);
             return (
@@ -102,6 +112,7 @@ export default function OwnerPropertiesPage() {
                     <h3 className="font-semibold text-foreground">{p.name}</h3>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
                       <Badge color={badge.color}>{badge.label}</Badge>
+                      {hasActiveContract && <Badge color="blue">Contrato vigente</Badge>}
                       {missingPhotos > 0 && (
                         <Badge color="yellow">{photoCount}/4 fotos</Badge>
                       )}
@@ -118,6 +129,11 @@ export default function OwnerPropertiesPage() {
                   <p className="mt-1 text-base font-bold text-primary">
                     ${new Intl.NumberFormat("es-CO").format(p.price)} /{p.price_period}
                   </p>
+                  {hasActiveContract && (
+                    <p className="mt-2 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-100">
+                      Este inmueble tiene un contrato vigente o en firma; los datos contractuales y el estado están bloqueados.
+                    </p>
+                  )}
                   {missingPhotos > 0 && (
                     <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100">
                       Este inmueble tiene {photoCount} foto(s). Completa al menos 4 fotografías para publicar o republicar.
@@ -146,7 +162,7 @@ export default function OwnerPropertiesPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={isModerated && p.status === "paused"}
+                    disabled={hasActiveContract || (isModerated && p.status === "paused")}
                     onClick={() => void handleStatusChange(p.id, p.status === "paused" ? "published" : "paused")}
                   >
                     {p.status === "paused" ? "Reanudar" : "Pausar"}
@@ -154,8 +170,9 @@ export default function OwnerPropertiesPage() {
                   <select
                     aria-label={`Cambiar estado de ${p.name}`}
                     value={p.status}
+                    disabled={hasActiveContract}
                     onChange={(e) => void handleStatusChange(p.id, e.target.value as PropertyStatus)}
-                    className="rounded-lg border border-border bg-input-bg px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+                    className="rounded-lg border border-border bg-input-bg px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <option value="draft">Borrador</option>
                     <option value="published" disabled={isModerated}>

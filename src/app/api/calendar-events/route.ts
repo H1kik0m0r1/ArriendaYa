@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
+import { apiOk, parseJsonBody, supabaseErrorResponse } from "@/lib/api/http";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import { endOfBogotaDayIso, parseBogotaDate } from "@/lib/date/bogota";
 import { calendarEventSchema } from "@/modules/visits/schemas";
 
 const calendarCreatePayloadSchema = calendarEventSchema.extend({
@@ -12,17 +13,15 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = calendarCreatePayloadSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos del evento inválidos" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(
+    request,
+    calendarCreatePayloadSchema,
+    "Datos del evento inválidos"
+  );
+  if (!parsed.ok) return parsed.response;
 
-  const startIso = `${parsed.data.start}T00:00:00-05:00`;
-  const endIso = `${parsed.data.end}T23:59:59-05:00`;
+  const startIso = parseBogotaDate(parsed.data.start).toISOString();
+  const endIso = endOfBogotaDayIso(parsed.data.end);
 
   const { data: created, error } = await supabase
     .from("calendar_events")
@@ -37,8 +36,8 @@ export async function POST(request: Request) {
     .single();
 
   if (error || !created) {
-    return NextResponse.json({ error: error?.message || "No se pudo guardar el evento" }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo guardar el evento");
   }
 
-  return NextResponse.json({ event: created }, { status: 201 });
+  return apiOk({ event: created }, 201);
 }

@@ -1,30 +1,30 @@
-import { NextResponse } from "next/server";
 import { requireApiAuth } from "@/lib/auth/server-guard";
+import { apiError, apiOk, parseJsonBody, supabaseErrorResponse } from "@/lib/api/http";
+import {
+  isSafeStoragePath,
+  UUID_DOCUMENT_FILENAME_REGEX,
+} from "@/lib/storage/private-files";
+import { storageObjectExists } from "@/lib/storage/server-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { paymentCreateSchema } from "@/lib/validators/schemas";
 import {
   hasServerNotificationCapability,
   insertServerNotifications,
 } from "@/lib/notifications/server-notify";
-
-const PAYABLE_CONTRACT_STATUSES = ["active", "expiring", "renewed"] as const;
-const RECEIPT_FILENAME_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg|jpeg|png|webp)$/i;
+import { PAYABLE_CONTRACT_STATUSES } from "@/modules/contracts/types";
 
 export async function POST(request: Request) {
   const auth = await requireApiAuth(["owner", "tenant", "admin"]);
   if (!auth.ok) return auth.response;
   const { user, profile, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = paymentCreateSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message || "Datos inválidos" }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, paymentCreateSchema, "Datos inválidos");
+  if (!parsed.ok) return parsed.response;
 
   if (!hasServerNotificationCapability()) {
-    return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY para notificar el registro de pagos." },
-      { status: 503 }
+    return apiError(
+      "Falta SUPABASE_SERVICE_ROLE_KEY para notificar el registro de pagos.",
+      503
     );
   }
 
@@ -33,16 +33,20 @@ export async function POST(request: Request) {
     .from("contracts")
     .select("id, owner_id, tenant_id, status")
     .eq("id", contractId)
-    .single();
+    .maybeSingle();
 
   if (!contract) {
-    return NextResponse.json({ error: "Contrato no encontrado" }, { status: 404 });
+    return apiError("Contrato no encontrado", 404);
   }
 
-  if (!PAYABLE_CONTRACT_STATUSES.includes(contract.status as (typeof PAYABLE_CONTRACT_STATUSES)[number])) {
-    return NextResponse.json(
-      { error: `No se pueden registrar pagos en un contrato en estado ${contract.status}` },
-      { status: 409 }
+  if (
+    !PAYABLE_CONTRACT_STATUSES.includes(
+      contract.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+    )
+  ) {
+    return apiError(
+      `No se pueden registrar pagos en un contrato en estado ${contract.status}`,
+      409
     );
   }
 
@@ -50,39 +54,35 @@ export async function POST(request: Request) {
   const isTenant = contract.tenant_id === user.id;
 
   if (!isOwner && !isTenant) {
-    return NextResponse.json({ error: "No perteneces a este contrato" }, { status: 403 });
+    return apiError("No perteneces a este contrato", 403);
   }
 
   if (receiptPath) {
     if (!isTenant) {
-      return NextResponse.json({ error: "Solo el inquilino puede adjuntar comprobantes de pago" }, { status: 403 });
+      return apiError("Solo el inquilino puede adjuntar comprobantes de pago", 403);
     }
-    if (
-      receiptPath.includes("..") ||
-      receiptPath.includes("\\") ||
-      receiptPath.includes("%") ||
-      receiptPath.includes("\0") ||
-      receiptPath.startsWith("/")
-    ) {
-      return NextResponse.json({ error: "Ruta de comprobante inválida" }, { status: 400 });
+    if (!isSafeStoragePath(receiptPath, 3)) {
+      return apiError("Ruta de comprobante inválida", 400);
     }
     const segments = receiptPath.split("/");
     const expectedPrefix = `${user.id}/${contract.id}`;
     if (
       segments.length !== 3 ||
       `${segments[0]}/${segments[1]}` !== expectedPrefix ||
-      !RECEIPT_FILENAME_REGEX.test(segments[2])
+      !UUID_DOCUMENT_FILENAME_REGEX.test(segments[2])
     ) {
-      return NextResponse.json({ error: "Ruta de comprobante no autorizada" }, { status: 403 });
+      return apiError("Ruta de comprobante no autorizada", 403);
     }
     const fileName = segments[2];
     const storageClient = createAdminClient() ?? supabase;
-    const { data: listed, error: listErr } = await storageClient.storage
-      .from("payment-receipts")
-      .list(expectedPrefix, { search: fileName });
-
-    if (listErr || !listed?.some((f: { name: string }) => f.name === fileName)) {
-      return NextResponse.json({ error: "El comprobante indicado no existe en Storage" }, { status: 400 });
+    const exists = await storageObjectExists(
+      storageClient,
+      "payment-receipts",
+      expectedPrefix,
+      fileName
+    );
+    if (!exists) {
+      return apiError("El comprobante indicado no existe en Storage", 400);
     }
   }
 
@@ -103,7 +103,7 @@ export async function POST(request: Request) {
     .single();
 
   if (error || !payment) {
-    return NextResponse.json({ error: error?.message || "No se pudo registrar el pago" }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo registrar el pago");
   }
 
   const targetUserId = isTenant ? contract.owner_id : contract.tenant_id;
@@ -141,16 +141,14 @@ export async function POST(request: Request) {
         }
       }
     }
-    return NextResponse.json(
-      {
-        error: rolledBack
-          ? notifRes.error
-          : `Falló la notificación (${notifRes.error}) y no se pudo revertir el pago registrado.`,
-        rolledBack,
-      },
-      { status: 502 }
+    return apiError(
+      rolledBack
+        ? notifRes.error
+        : `Falló la notificación (${notifRes.error}) y no se pudo revertir el pago registrado.`,
+      502,
+      { rolledBack }
     );
   }
 
-  return NextResponse.json({ payment }, { status: 201 });
+  return apiOk({ payment }, 201);
 }

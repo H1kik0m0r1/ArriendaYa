@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
+import { apiError, apiOk, parseJsonBody, supabaseErrorResponse } from "@/lib/api/http";
 import { requireApiAuth } from "@/lib/auth/server-guard";
 import { insertServerNotifications } from "@/lib/notifications/server-notify";
 import { scheduleVisitSchema } from "@/modules/visits/schemas";
@@ -9,18 +9,12 @@ const visitPayloadSchema = scheduleVisitSchema.extend({
 });
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(["tenant", "owner", "admin"]);
+  const auth = await requireApiAuth(["tenant"]);
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = visitPayloadSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Datos de visita inválidos" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(request, visitPayloadSchema, "Datos de visita inválidos");
+  if (!parsed.ok) return parsed.response;
 
   const { propertyId, name, phone, date } = parsed.data;
   const { data: prop } = await supabase
@@ -34,10 +28,10 @@ export async function POST(request: Request) {
     typeof record?.moderation_status === "string" ? record.moderation_status : "active";
 
   if (!record || record.status !== "published" || moderationStatus !== "active") {
-    return NextResponse.json({ error: "La propiedad no está disponible para visitas" }, { status: 404 });
+    return apiError("La propiedad no está disponible para visitas", 404);
   }
   if (record.owner_id === user.id) {
-    return NextResponse.json({ error: "No puedes agendar una visita en tu propia propiedad." }, { status: 400 });
+    return apiError("No puedes agendar una visita en tu propia propiedad.", 400);
   }
 
   const { data: created, error } = await supabase
@@ -55,7 +49,7 @@ export async function POST(request: Request) {
     .single();
 
   if (error || !created) {
-    return NextResponse.json({ error: error?.message || "No se pudo agendar la visita" }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudo agendar la visita");
   }
 
   await insertServerNotifications([
@@ -66,7 +60,7 @@ export async function POST(request: Request) {
       message: `${name} solicitó visitar "${String(record.name || "tu inmueble")}" el ${date}.`,
       link: "/owner/calendar",
     },
-  ]);
+  ]).catch(() => {});
 
-  return NextResponse.json({ visit: created }, { status: 201 });
+  return apiOk({ visit: created }, 201);
 }

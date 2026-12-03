@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
+  Building2,
   ChevronDown,
   LayoutDashboard,
   LogOut,
@@ -13,9 +14,16 @@ import {
   Sun,
   User,
 } from "lucide-react";
+import { isDemoMode } from "@/lib/config/env";
+import { createClient } from "@/lib/supabase/client";
 import { logoutSession, resolveHomeRouteForRole } from "@/modules/auth/service";
 import { useSessionProfile } from "@/modules/auth/useSessionProfile";
 import { countUnreadNotifications } from "@/modules/notifications/repository";
+import {
+  createUnreadRealtimeTracker,
+  emitUnreadNotificationsChanged,
+  subscribeUnreadNotificationsChanged,
+} from "@/modules/notifications/unread-sync";
 import {
   getLargeTextPreference,
   getThemePreference,
@@ -46,6 +54,7 @@ export default function Header() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const pathname = usePathname();
   const router = useRouter();
 
   useEffect(() => {
@@ -64,21 +73,111 @@ export default function Header() {
 
   useEffect(() => {
     let active = true;
+    const userId = profile?.id ?? null;
+    const tracker = createUnreadRealtimeTracker(0);
+
     const refreshCount = async () => {
-      if (!profile?.id) {
-        if (active) setUnreadCount(0);
+      if (!userId) {
+        if (active) setUnreadCount(tracker.reconcile(0));
         return;
       }
-      const c = await countUnreadNotifications(profile.id).catch(() => 0);
-      if (active) setUnreadCount(c);
+      const c = await countUnreadNotifications(userId).catch(() => null);
+      if (active && c !== null) {
+        setUnreadCount(tracker.reconcile(c));
+      }
     };
+
     void refreshCount();
+
+    const unsubLocal = subscribeUnreadNotificationsChanged((detail) => {
+      if (!active || !userId) return;
+      if (typeof detail.count === "number" || typeof detail.delta === "number") {
+        setUnreadCount(tracker.applyLocalDetail(detail));
+      } else {
+        void refreshCount();
+      }
+    });
+
+    const onWindowFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshCount();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onWindowFocus);
+
+    // Suscripcion Realtime (con limpieza garantizada al desmontar o cambiar de usuario)
+    let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null = null;
+    let supabaseClient: ReturnType<typeof createClient> | null = null;
+    if (userId && !isDemoMode()) {
+      try {
+        supabaseClient = createClient();
+        if (typeof supabaseClient.channel === "function") {
+          realtimeChannel = supabaseClient
+            .channel(`notifications-unread-${userId}`)
+            .on(
+              "postgres_changes",
+              {
+                event: "*",
+                schema: "public",
+                table: "notifications",
+                filter: `user_id=eq.${userId}`,
+              },
+              (payload: {
+                eventType?: string;
+                new?: { id?: string; read?: boolean } | null;
+                old?: { id?: string; read?: boolean } | null;
+              }) => {
+                if (!active) return;
+                const eventType = payload.eventType as "INSERT" | "UPDATE" | "DELETE";
+                const nextCount = tracker.applyEvent({
+                  eventType,
+                  newRow: payload.new ?? null,
+                  oldRow: payload.old ?? null,
+                });
+                setUnreadCount(nextCount);
+              }
+            )
+            .subscribe((status: string) => {
+              if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+                void refreshCount();
+              }
+            });
+        }
+      } catch {
+        realtimeChannel = null;
+      }
+    }
+
+    // Estrategia de recuperacion cuando Realtime no esta disponible o en modo demo
     const interval = setInterval(() => void refreshCount(), 30000);
+
     return () => {
       active = false;
       clearInterval(interval);
+      unsubLocal();
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onWindowFocus);
+      if (supabaseClient && realtimeChannel && typeof supabaseClient.removeChannel === "function") {
+        void supabaseClient.removeChannel(realtimeChannel);
+      }
     };
   }, [profile?.id]);
+
+  // Refrescar contador al navegar entre paginas manteniendo sincronizado el rastreador
+  useEffect(() => {
+    let active = true;
+    const userId = profile?.id;
+    if (!userId) return;
+    void countUnreadNotifications(userId)
+      .then((c) => {
+        if (active) emitUnreadNotificationsChanged({ count: c });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pathname, profile?.id]);
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -122,40 +221,112 @@ export default function Header() {
 
   const panelHref = profile ? resolveHomeRouteForRole(profile.role) : "/";
 
+  const navLinkClass = (href: string) => {
+    const active =
+      href === "/"
+        ? pathname === "/" || pathname === "/properties"
+        : pathname === href || pathname.startsWith(`${href}/`);
+    return `rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+      active
+        ? "bg-primary-light/80 font-semibold text-primary-dark"
+        : "text-foreground/85 hover:bg-primary/10 hover:text-primary"
+    }`;
+  };
+
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-menu-bg/95 shadow-sm backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-3 sm:px-4">
-        <Link href="/" className="shrink-0 text-lg font-bold tracking-tight text-primary sm:text-xl">
-          ArriendaYa
+    <header className="sticky top-0 z-40 border-b border-border/80 bg-menu-bg/95 shadow-2xs backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+        <Link
+          href="/"
+          className="group flex shrink-0 items-center gap-1.5 rounded-xl py-0.5 text-base font-bold tracking-tight text-foreground sm:gap-2 sm:text-xl"
+        >
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary-btn text-white shadow-xs transition-transform group-hover:scale-105 sm:h-8 sm:w-8 sm:rounded-xl">
+            <Building2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+          </span>
+          <span className="text-primary">ArriendaYa</span>
         </Link>
-        <nav aria-label="Navegación principal" className="hidden items-center gap-5 md:flex">
-          <Link href="/" className="text-sm font-medium text-foreground hover:text-primary">
-            Inicio
+        <nav aria-label="Navegación principal" className="hidden items-center gap-1.5 md:flex">
+          <Link
+            href="/"
+            aria-current={pathname === "/" ? "page" : undefined}
+            className={navLinkClass("/")}
+          >
+            Explorar
           </Link>
           {profile?.role === "owner" && (
             <>
-              <Link href="/owner/dashboard" className="text-sm font-medium text-foreground hover:text-primary">
+              <Link
+                href="/owner/dashboard"
+                aria-current={pathname === "/owner/dashboard" ? "page" : undefined}
+                className={navLinkClass("/owner/dashboard")}
+              >
                 Mi panel
               </Link>
-              <Link href="/owner/properties" className="text-sm font-medium text-foreground hover:text-primary">
+              <Link
+                href="/owner/properties"
+                aria-current={pathname.startsWith("/owner/properties") ? "page" : undefined}
+                className={navLinkClass("/owner/properties")}
+              >
                 Mis propiedades
+              </Link>
+              <Link
+                href="/owner/requests"
+                aria-current={pathname.startsWith("/owner/requests") ? "page" : undefined}
+                className={navLinkClass("/owner/requests")}
+              >
+                Solicitudes
               </Link>
             </>
           )}
           {profile?.role === "tenant" && (
             <>
-              <Link href="/tenant/dashboard" className="text-sm font-medium text-foreground hover:text-primary">
+              <Link
+                href="/tenant/dashboard"
+                aria-current={pathname === "/tenant/dashboard" ? "page" : undefined}
+                className={navLinkClass("/tenant/dashboard")}
+              >
                 Mi panel
               </Link>
-              <Link href="/tenant/saved" className="text-sm font-medium text-foreground hover:text-primary">
+              <Link
+                href="/tenant/requests"
+                aria-current={pathname.startsWith("/tenant/requests") ? "page" : undefined}
+                className={navLinkClass("/tenant/requests")}
+              >
+                Solicitudes
+              </Link>
+              <Link
+                href="/tenant/saved"
+                aria-current={pathname.startsWith("/tenant/saved") ? "page" : undefined}
+                className={navLinkClass("/tenant/saved")}
+              >
                 Favoritos
               </Link>
             </>
           )}
           {profile?.role === "admin" && (
-            <Link href="/admin" className="text-sm font-medium text-foreground hover:text-primary">
-              Administración
-            </Link>
+            <>
+              <Link
+                href="/admin"
+                aria-current={pathname === "/admin" ? "page" : undefined}
+                className={navLinkClass("/admin")}
+              >
+                Administración
+              </Link>
+              <Link
+                href="/admin/users"
+                aria-current={pathname.startsWith("/admin/users") ? "page" : undefined}
+                className={navLinkClass("/admin/users")}
+              >
+                Usuarios
+              </Link>
+              <Link
+                href="/admin/properties"
+                aria-current={pathname.startsWith("/admin/properties") ? "page" : undefined}
+                className={navLinkClass("/admin/properties")}
+              >
+                Inmuebles
+              </Link>
+            </>
           )}
         </nav>
 
@@ -223,8 +394,16 @@ export default function Header() {
                 {userMenuOpen && (
                   <div
                     role="menu"
-                    className="absolute right-0 mt-2 w-52 overflow-hidden rounded-2xl border border-border bg-menu-bg py-1.5 text-foreground shadow-xl"
+                    className="absolute right-0 mt-2 w-60 overflow-hidden rounded-2xl border border-border bg-menu-bg py-1.5 text-foreground shadow-xl"
                   >
+                    <div className="border-b border-border/80 px-4 py-2.5">
+                      <p className="truncate text-sm font-semibold text-foreground">
+                        {profile.full_name || "Usuario"}
+                      </p>
+                      <p className="truncate text-xs text-muted">
+                        Cuenta de {ROLE_TEXT[profile.role] || profile.role}
+                      </p>
+                    </div>
                     <Link
                       role="menuitem"
                       href={panelHref}
@@ -283,7 +462,7 @@ export default function Header() {
               <Link
                 href="/settings"
                 aria-label="Configuración"
-                className="rounded-lg p-1.5 text-muted hover:bg-primary/10 hover:text-primary"
+                className="hidden rounded-lg p-1.5 text-muted hover:bg-primary/10 hover:text-primary sm:inline-flex"
               >
                 <Settings className="h-4 w-4" />
               </Link>
@@ -295,7 +474,7 @@ export default function Header() {
               </Link>
               <Link
                 href="/register"
-                className="inline-flex min-h-[34px] items-center justify-center rounded-lg bg-primary-btn px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-btn-hover sm:px-3 sm:text-sm"
+                className="inline-flex min-h-[34px] items-center justify-center rounded-lg bg-primary-btn px-2 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-btn-hover sm:px-3 sm:text-sm"
               >
                 Registrarse
               </Link>

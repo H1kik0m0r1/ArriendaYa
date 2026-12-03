@@ -1,5 +1,12 @@
 export type Role = "owner" | "tenant" | "admin";
 
+export function getHomePathForRole(role: Role | null): string {
+  if (role === "owner") return "/owner/dashboard";
+  if (role === "admin") return "/admin";
+  if (role === "tenant") return "/tenant/dashboard";
+  return "/";
+}
+
 export interface Profile {
   id: string;
   email: string;

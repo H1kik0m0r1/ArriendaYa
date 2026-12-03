@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { UserPlus } from "lucide-react";
 import { getDataSourceMode } from "@/lib/config/env";
 import {
   evaluatePasswordStrength,
@@ -61,11 +62,14 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="mx-auto max-w-md py-2 sm:py-6">
-      <Card>
-        <CardHeader>
-          <h1 className="text-2xl font-bold text-primary-dark">Crear cuenta</h1>
-          <p className="mt-1 text-sm text-muted">Regístrate como inquilino para empezar</p>
+    <div className="mx-auto max-w-md py-4 sm:py-8">
+      <Card className="shadow-sm">
+        <CardHeader className="space-y-1.5">
+          <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light text-primary">
+            <UserPlus className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Crear cuenta</h1>
+          <p className="text-sm text-muted">Regístrate como inquilino para buscar inmuebles y enviar solicitudes.</p>
         </CardHeader>
         <CardBody className="space-y-4">
           {mode === "unconfigured" && (
@@ -113,7 +117,8 @@ export default function RegisterPage() {
               label="Contraseña"
               type="password"
               showPasswordToggle
-              placeholder="Mínimo 8 caracteres, mayúscula, minúscula y número"
+              placeholder="Crea una contraseña segura"
+              hint="Mínimo 8 caracteres, incluyendo mayúscula, minúscula y número."
               error={errors.password?.message}
               success={Boolean(touchedFields.password && !errors.password)}
               required
@@ -134,8 +139,28 @@ export default function RegisterPage() {
                 .
               </span>
             </label>
-            {errors.terms?.message && <p className="text-xs text-red-600">{errors.terms.message}</p>}
-            {error && <Alert variant="error">{error}</Alert>}
+            {errors.terms?.message && (
+              <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+                {errors.terms.message}
+              </p>
+            )}
+            {error && (
+              <Alert variant="error">
+                <div className="space-y-2">
+                  <p>{error}</p>
+                  {error.toLowerCase().includes("ya tiene una cuenta") && (
+                    <div className="flex flex-wrap gap-3 text-xs font-medium">
+                      <Link href="/login" className="underline hover:opacity-80">
+                        Ir a iniciar sesión
+                      </Link>
+                      <Link href="/forgot-password" className="underline hover:opacity-80">
+                        Recuperar contraseña
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              </Alert>
+            )}
             {info && <Alert variant="success">{info}</Alert>}
             <Button type="submit" loading={isSubmitting} className="w-full">
               Registrarse

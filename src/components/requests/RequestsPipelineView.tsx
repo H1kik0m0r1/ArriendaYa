@@ -13,7 +13,9 @@ import {
 import type { RentalRequest } from "@/modules/rental-requests/types";
 import { getRequestStatusBadge } from "@/modules/shared/status-badges";
 import { Badge } from "@/components/ui/Badge";
+import Button from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
+import EmptyState from "@/components/ui/EmptyState";
 import Select from "@/components/ui/Select";
 
 type StageTab = "all" | "filter1" | "filter2" | "final";
@@ -153,9 +155,29 @@ export default function RequestsPipelineView({
       </div>
 
       {nothingInSelectedTab ? (
-        <p className="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted">
-          No hay solicitudes en esta etapa.
-        </p>
+        <EmptyState
+          title="No hay solicitudes"
+          message={
+            statusFilter
+              ? "No hay solicitudes que coincidan con el estado seleccionado."
+              : "No hay solicitudes en esta etapa."
+          }
+          action={
+            statusFilter || tab !== "all" ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  if (statusFilter) onStatusFilterChange("");
+                  if (tab !== "all") setTab("all");
+                }}
+              >
+                Ver todos los estados
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <div className="space-y-6">
           {showFilter1 && (

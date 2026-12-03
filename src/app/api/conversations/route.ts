@@ -1,10 +1,10 @@
-import { NextResponse } from "next/server";
+import { apiError, apiOk, parseJsonBody, supabaseErrorResponse } from "@/lib/api/http";
 import { requireApiAuth } from "@/lib/auth/server-guard";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createConversationSchema } from "@/lib/validators/schemas";
 
 export async function GET() {
-  const auth = await requireApiAuth(["owner", "tenant", "admin"]);
+  const auth = await requireApiAuth(["owner", "tenant"]);
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
@@ -15,7 +15,7 @@ export async function GET() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    return supabaseErrorResponse(error, "No se pudieron cargar las conversaciones");
   }
 
   const list = (rows as Array<{
@@ -56,42 +56,38 @@ export async function GET() {
     };
   });
 
-  return NextResponse.json({ conversations });
+  return apiOk({ conversations });
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiAuth(["owner", "admin"]);
+  const auth = await requireApiAuth(["owner"]);
   if (!auth.ok) return auth.response;
   const { user, supabase } = auth.ctx;
 
-  const body = await request.json().catch(() => null);
-  const parsed = createConversationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Correo inválido" },
-      { status: 400 }
-    );
-  }
+  const parsed = await parseJsonBody(request, createConversationSchema, "Correo inválido");
+  if (!parsed.ok) return parsed.response;
 
   const admin = createAdminClient();
   if (!admin) {
-    return NextResponse.json(
-      { error: "Falta SUPABASE_SERVICE_ROLE_KEY para validar conversaciones." },
-      { status: 503 }
-    );
+    return apiError("Falta SUPABASE_SERVICE_ROLE_KEY para validar conversaciones.", 503);
   }
 
   const normalizedEmail = parsed.data.tenantEmail.toLowerCase();
   const { data: targetProfile } = await admin
     .from("profiles")
-    .select("id, email, role")
+    .select("id, email, role, suspended_at")
     .ilike("email", normalizedEmail)
     .maybeSingle();
 
-  if (!targetProfile || targetProfile.id === user.id) {
-    return NextResponse.json(
-      { error: "No existe una relación activa con ese usuario para iniciar conversación." },
-      { status: 403 }
+  if (
+    !targetProfile ||
+    targetProfile.id === user.id ||
+    targetProfile.role !== "tenant" ||
+    targetProfile.suspended_at
+  ) {
+    return apiError(
+      "No existe una relación activa con un inquilino habilitado para iniciar conversación.",
+      403
     );
   }
 
@@ -139,9 +135,9 @@ export async function POST(request: Request) {
   }
 
   if (!hasRelation) {
-    return NextResponse.json(
-      { error: "Solo puedes conversar con usuarios que tengan solicitud, visita, reserva o contrato contigo." },
-      { status: 403 }
+    return apiError(
+      "Solo puedes conversar con usuarios que tengan solicitud, visita, reserva o contrato contigo.",
+      403
     );
   }
 
@@ -153,7 +149,7 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   if (existing) {
-    return NextResponse.json({ conversation: existing, existing: true });
+    return apiOk({ conversation: existing, existing: true });
   }
 
   const { data: created, error: insErr } = await supabase
@@ -167,11 +163,8 @@ export async function POST(request: Request) {
     .single();
 
   if (insErr || !created) {
-    return NextResponse.json(
-      { error: insErr?.message || "No se pudo crear la conversación" },
-      { status: 400 }
-    );
+    return supabaseErrorResponse(insErr, "No se pudo crear la conversación");
   }
 
-  return NextResponse.json({ conversation: created }, { status: 201 });
+  return apiOk({ conversation: created }, 201);
 }

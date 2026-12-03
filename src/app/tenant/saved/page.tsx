@@ -1,32 +1,48 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { FolderHeart, Scale } from "lucide-react";
+import { FolderHeart, Pencil, Scale, Trash2 } from "lucide-react";
 import { savedListSchema, type SavedListValues } from "@/modules/properties/schemas";
 import {
   createTenantSavedList,
+  deleteTenantSavedList,
   loadTenantSavedData,
+  renameTenantSavedList,
   togglePropertyInSavedList,
 } from "@/modules/properties/service";
 import type { Property, SavedPropertyList } from "@/modules/properties/types";
 import PropertyCard from "@/components/property/PropertyCard";
 import Button from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
+import ConfirmModal from "@/components/ui/ConfirmModal";
 import EmptyState from "@/components/ui/EmptyState";
 import Input from "@/components/ui/Input";
 import PageHeader from "@/components/ui/PageHeader";
 import { useToast } from "@/components/ui/Toast";
 
 export default function SavedPage() {
-  const [properties, setProperties] = useState<Property[]>([]);
-  const [lists, setLists] = useState<SavedPropertyList[]>([]);
   const [selectedList, setSelectedList] = useState<string | null>(null);
   const [compare, setCompare] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
   const [busyToggle, setBusyToggle] = useState<string | null>(null);
+  const [renamingListId, setRenamingListId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [savingRename, setSavingRename] = useState(false);
+  const [deleteListTarget, setDeleteListTarget] = useState<SavedPropertyList | null>(null);
+  const [deletingList, setDeletingList] = useState(false);
+  const qc = useQueryClient();
   const toast = useToast();
+
+  const { data, isLoading: loading } = useQuery({
+    queryKey: ["tenantSaved"],
+    queryFn: loadTenantSavedData,
+    staleTime: 0,
+  });
+
+  const properties: Property[] = data?.properties ?? [];
+  const lists: SavedPropertyList[] = data?.lists ?? [];
 
   const {
     register,
@@ -39,24 +55,89 @@ export default function SavedPage() {
     defaultValues: { name: "" },
   });
 
-  useEffect(() => {
-    void loadTenantSavedData()
-      .then((res) => {
-        setProperties(res.properties);
-        setLists(res.lists);
-      })
-      .finally(() => setLoading(false));
-  }, []);
-
   const onCreateList = async (values: SavedListValues) => {
     const res = await createTenantSavedList(values.name);
     if (!res.ok) {
       toast.show(res.error, "error");
       return;
     }
-    setLists((prev) => [{ ...res.data, property_ids: [] }, ...prev]);
+    qc.setQueryData<{ properties: Property[]; lists: SavedPropertyList[] }>(
+      ["tenantSaved"],
+      (prev) => ({
+        properties: prev?.properties ?? [],
+        lists: [{ ...res.data, property_ids: [] }, ...(prev?.lists ?? [])],
+      })
+    );
     reset({ name: "" });
     toast.show("Lista creada correctamente", "success");
+  };
+
+  const handleStartRename = (list: SavedPropertyList) => {
+    setRenamingListId(list.id);
+    setRenameValue(list.name);
+  };
+
+  const handleSaveRename = async () => {
+    if (!renamingListId) return;
+    setSavingRename(true);
+    const res = await renameTenantSavedList(renamingListId, renameValue);
+    setSavingRename(false);
+    if (!res.ok) {
+      toast.show(res.error, "error");
+      return;
+    }
+    qc.setQueryData<{ properties: Property[]; lists: SavedPropertyList[] }>(
+      ["tenantSaved"],
+      (prev) => ({
+        properties: prev?.properties ?? [],
+        lists: (prev?.lists ?? []).map((l) =>
+          l.id === renamingListId ? { ...l, name: res.data.name } : l
+        ),
+      })
+    );
+    setRenamingListId(null);
+    setRenameValue("");
+    toast.show("Lista renombrada", "success");
+  };
+
+  const handleConfirmDeleteList = async () => {
+    if (!deleteListTarget) return;
+    setDeletingList(true);
+    const res = await deleteTenantSavedList(deleteListTarget.id);
+    setDeletingList(false);
+    if (!res.ok) {
+      toast.show(res.error, "error");
+      return;
+    }
+    const deletedId = deleteListTarget.id;
+    setDeleteListTarget(null);
+    if (selectedList === deletedId) setSelectedList(null);
+    qc.setQueryData<{ properties: Property[]; lists: SavedPropertyList[] }>(
+      ["tenantSaved"],
+      (prev) => ({
+        properties: prev?.properties ?? [],
+        lists: (prev?.lists ?? []).filter((l) => l.id !== deletedId),
+      })
+    );
+    toast.show("Lista eliminada", "info");
+  };
+
+  const handleCardSavedChange = (propertyId: string, nextSaved: boolean) => {
+    if (!nextSaved) {
+      setCompare((prev) => prev.filter((x) => x !== propertyId));
+      qc.setQueryData<{ properties: Property[]; lists: SavedPropertyList[] }>(
+        ["tenantSaved"],
+        (prev) => ({
+          properties: (prev?.properties ?? []).filter((p) => p.id !== propertyId),
+          lists: (prev?.lists ?? []).map((l) => ({
+            ...l,
+            property_ids: (l.property_ids || []).filter((x) => x !== propertyId),
+          })),
+        })
+      );
+    } else {
+      void qc.invalidateQueries({ queryKey: ["tenantSaved"] });
+    }
   };
 
   const toggleCompare = (id: string) => {
@@ -81,14 +162,20 @@ export default function SavedPage() {
       toast.show(res.error, "error");
       return;
     }
-    setLists((prev) =>
-      prev.map((l) => {
-        if (l.id !== activeListObj.id) return l;
-        const current = l.property_ids || [];
-        return {
-          ...l,
-          property_ids: included ? current.filter((x) => x !== propertyId) : [...current, propertyId],
-        };
+    qc.setQueryData<{ properties: Property[]; lists: SavedPropertyList[] }>(
+      ["tenantSaved"],
+      (prev) => ({
+        properties: prev?.properties ?? [],
+        lists: (prev?.lists ?? []).map((l) => {
+          if (l.id !== activeListObj.id) return l;
+          const current = l.property_ids || [];
+          return {
+            ...l,
+            property_ids: included
+              ? current.filter((x) => x !== propertyId)
+              : Array.from(new Set([...current, propertyId])),
+          };
+        }),
       })
     );
     toast.show(included ? "Quitada de la lista" : "Agregada a la lista", "success");
@@ -165,28 +252,92 @@ export default function SavedPage() {
             </div>
           )}
 
-          {activeListObj && properties.length > 0 && (
-            <div className="border-t border-border pt-3">
-              <p className="mb-2 text-xs font-medium text-muted">
-                Asigna o retira tus inmuebles guardados en &ldquo;{activeListObj.name}&rdquo;:
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {properties.map((p) => {
-                  const inList = activeIds.has(p.id);
-                  return (
+          {activeListObj && (
+            <div className="space-y-3 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {renamingListId === activeListObj.id ? (
+                  <div className="flex flex-1 flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      maxLength={60}
+                      aria-label="Nuevo nombre de la lista"
+                      className="min-h-[36px] flex-1 rounded-lg border border-border bg-input-bg px-3 py-1 text-sm text-foreground outline-none focus:border-primary"
+                    />
                     <Button
-                      key={p.id}
                       type="button"
                       size="sm"
-                      variant={inList ? "primary" : "secondary"}
-                      loading={busyToggle === p.id}
-                      onClick={() => void handleToggleInActiveList(p.id)}
+                      loading={savingRename}
+                      onClick={() => void handleSaveRename()}
                     >
-                      {inList ? `✓ ${p.name}` : `+ ${p.name}`}
+                      Guardar
                     </Button>
-                  );
-                })}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={savingRename}
+                      onClick={() => {
+                        setRenamingListId(null);
+                        setRenameValue("");
+                      }}
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-xs font-medium text-muted">
+                      Lista seleccionada: <span className="font-semibold text-foreground">{activeListObj.name}</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleStartRename(activeListObj)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Renombrar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="danger"
+                        onClick={() => setDeleteListTarget(activeListObj)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Eliminar lista</span>
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
+              {properties.length > 0 && (
+                <div>
+                  <p className="mb-2 text-xs font-medium text-muted">
+                    Asigna o retira tus inmuebles guardados en &ldquo;{activeListObj.name}&rdquo;:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {properties.map((p) => {
+                      const inList = activeIds.has(p.id);
+                      return (
+                        <Button
+                          key={p.id}
+                          type="button"
+                          size="sm"
+                          variant={inList ? "primary" : "secondary"}
+                          loading={busyToggle === p.id}
+                          onClick={() => void handleToggleInActiveList(p.id)}
+                        >
+                          {inList ? `✓ ${p.name}` : `+ ${p.name}`}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </CardBody>
@@ -288,10 +439,27 @@ export default function SavedPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {displayedProperties.map((p) => (
-            <PropertyCard key={p.id} property={p} saved />
+            <PropertyCard
+              key={p.id}
+              property={p}
+              saved
+              onSavedChange={handleCardSavedChange}
+            />
           ))}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(deleteListTarget)}
+        onClose={() => setDeleteListTarget(null)}
+        onConfirm={() => void handleConfirmDeleteList()}
+        title="Eliminar lista"
+        message={`¿Deseas eliminar la lista "${deleteListTarget?.name || ""}"? Tus inmuebles seguirán guardados en Favoritos.`}
+        confirmLabel="Sí, eliminar lista"
+        cancelLabel="Cancelar"
+        variant="danger"
+        loading={deletingList}
+      />
     </div>
   );
 }

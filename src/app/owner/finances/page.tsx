@@ -1,9 +1,11 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Clock, Printer, Receipt, Trash2, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { Clock, Printer, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { getBogotaTodayIso } from "@/lib/date/bogota";
 import { resolvePrivateFileUrl } from "@/lib/storage/private-files";
+import { PAYABLE_CONTRACT_STATUSES } from "@/modules/contracts/types";
 import { listFinancesData, listOwnerFinancesExtras } from "@/modules/payments/repository";
 import {
   expenseFormSchema,
@@ -22,15 +24,18 @@ import {
   removeOwnerExpense,
 } from "@/modules/payments/service";
 import type { ContractOption, ExpenseItem, OwnerPropertyOption, PaymentItem } from "@/modules/payments/types";
-import { getPaymentStatusBadge } from "@/modules/shared/status-badges";
-import { Badge } from "@/components/ui/Badge";
+import OwnerExpensesHistory from "@/modules/payments/components/OwnerExpensesHistory";
+import OwnerPaymentsHistory from "@/modules/payments/components/OwnerPaymentsHistory";
+import RentalCalculatorCard from "@/modules/payments/components/RentalCalculatorCard";
 import Button from "@/components/ui/Button";
+import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
-import EmptyState from "@/components/ui/EmptyState";
 import Input from "@/components/ui/Input";
 import MoneyInput from "@/components/ui/MoneyInput";
 import PageHeader from "@/components/ui/PageHeader";
 import Select from "@/components/ui/Select";
+import { ListSkeleton, StatGridSkeleton } from "@/components/ui/Skeleton";
+import StatCard from "@/components/ui/StatCard";
 import { useToast } from "@/components/ui/Toast";
 
 export default function FinancesPage() {
@@ -38,16 +43,11 @@ export default function FinancesPage() {
   const [contracts, setContracts] = useState<ContractOption[]>([]);
   const [properties, setProperties] = useState<OwnerPropertyOption[]>([]);
   const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [rejectTarget, setRejectTarget] = useState<PaymentItem | null>(null);
   const [deleteExpenseTarget, setDeleteExpenseTarget] = useState<ExpenseItem | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const toast = useToast();
-
-  // calculator
-  const [calcPrice, setCalcPrice] = useState("");
-  const [calcDays, setCalcDays] = useState("");
-  const [calcDiscount, setCalcDiscount] = useState("");
-  const total = (Number(calcPrice) || 0) * (Number(calcDays) || 0) * (1 - (Number(calcDiscount) || 0) / 100);
 
   const {
     register,
@@ -74,8 +74,25 @@ export default function FinancesPage() {
   } = useForm<ExpenseFormValues>({
     resolver: zodResolver(expenseFormSchema),
     mode: "onTouched",
-    defaultValues: { propertyId: "", type: "", amount: "", period: new Date().toISOString().slice(0, 7) },
+    defaultValues: { propertyId: "", type: "", amount: "", period: getBogotaTodayIso().slice(0, 7) },
   });
+
+  const payableContracts = useMemo(
+    () =>
+      contracts.filter(
+        (c) =>
+          !c.status ||
+          PAYABLE_CONTRACT_STATUSES.includes(
+            c.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+          )
+      ),
+    [contracts]
+  );
+
+  const contractNameById = useMemo(
+    () => new Map(contracts.map((c) => [c.id, c.property?.name || "Contrato"])),
+    [contracts]
+  );
 
   const loadData = useCallback(async () => {
     const [{ contracts: conList, payments: payList }, { properties: propList, expenses: expList }] =
@@ -84,12 +101,21 @@ export default function FinancesPage() {
     setPayments(payList);
     setProperties(propList);
     setExpenses(expList);
-    if (!getValues("contractId") && conList[0]?.id) {
-      setValue("contractId", conList[0].id);
+    const selectable = conList.filter(
+      (c) =>
+        !c.status ||
+        PAYABLE_CONTRACT_STATUSES.includes(
+          c.status as (typeof PAYABLE_CONTRACT_STATUSES)[number]
+        )
+    );
+    const currentContractId = getValues("contractId");
+    if (!currentContractId || !selectable.some((c) => c.id === currentContractId)) {
+      setValue("contractId", selectable[0]?.id ?? "");
     }
     if (!getExpValues("propertyId") && propList[0]?.id) {
       setExpValue("propertyId", propList[0].id);
     }
+    setLoading(false);
   }, [getExpValues, getValues, setExpValue, setValue]);
 
   useEffect(() => {
@@ -176,9 +202,10 @@ export default function FinancesPage() {
   const propNameById = new Map(properties.map((p) => [p.id, p.name]));
 
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
-        title="Finanzas"
+        eyebrow="Gestión financiera"
+        title="Finanzas y pagos"
         subtitle="Registra cobros y gastos por inmueble, verifica comprobantes y consulta tu balance neto."
         actions={
           <Button
@@ -194,243 +221,163 @@ export default function FinancesPage() {
         }
       />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-muted">Ingresos confirmados</h2>
-            <Wallet className="h-4 w-4 text-primary" aria-hidden="true" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-primary">${income.toLocaleString("es-CO")}</p>
+      {loading ? (
+        <StatGridSkeleton count={4} columns="sm:grid-cols-2 lg:grid-cols-4" />
+      ) : (
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard
+            label="Ingresos confirmados"
+            value={`$${income.toLocaleString("es-CO")}`}
+            icon={Wallet}
+            tone="primary"
+          />
+          <StatCard
+            label="Pagos por confirmar"
+            value={`$${pendingIncome.toLocaleString("es-CO")}`}
+            icon={Clock}
+            tone={pendingIncome > 0 ? "warning" : "neutral"}
+            highlight={pendingIncome > 0}
+          />
+          <StatCard
+            label="Gastos registrados"
+            value={`$${totalExpenses.toLocaleString("es-CO")}`}
+            icon={TrendingDown}
+            tone="danger"
+          />
+          <StatCard
+            label="Balance neto"
+            value={`$${netBalance.toLocaleString("es-CO")}`}
+            icon={TrendingUp}
+            tone={netBalance >= 0 ? "success" : "danger"}
+          />
         </div>
-
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-muted">Pagos por confirmar</h2>
-            <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-amber-700 dark:text-amber-300">${pendingIncome.toLocaleString("es-CO")}</p>
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-muted">Gastos registrados</h2>
-            <TrendingDown className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
-          </div>
-          <p className="mt-2 text-2xl font-bold text-red-700 dark:text-red-400">${totalExpenses.toLocaleString("es-CO")}</p>
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-medium text-muted">Balance neto</h2>
-            <TrendingUp className="h-4 w-4 text-primary-dark" aria-hidden="true" />
-          </div>
-          <p className={`mt-2 text-2xl font-bold ${netBalance >= 0 ? "text-primary-dark" : "text-red-700 dark:text-red-400"}`}>
-            ${netBalance.toLocaleString("es-CO")}
-          </p>
-        </div>
-      </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-xs">
-          <h2 className="mb-3 font-semibold text-foreground">Registrar cobro / pago</h2>
-          <form onSubmit={handleSubmit(onAddPayment)} className="flex flex-col gap-3" noValidate>
-            <Select
-              label="Contrato"
-              error={errors.contractId?.message}
-              options={
-                contracts.length > 0
-                  ? contracts.map((c) => ({
-                      value: c.id,
-                      label: `${c.property?.name || "Contrato"} (${c.id.slice(0, 8)})`,
-                    }))
-                  : [{ value: "", label: "Sin contratos disponibles" }]
-              }
-              {...register("contractId")}
-            />
-            <Input
-              label="Concepto"
-              placeholder="Ej: Canon mensual"
-              required
-              error={errors.concept?.message}
-              {...register("concept")}
-            />
-            <Controller
-              control={control}
-              name="amount"
-              render={({ field }) => (
-                <MoneyInput
-                  label="Monto"
-                  value={field.value}
-                  onChange={field.onChange}
-                  error={errors.amount?.message}
-                />
-              )}
-            />
-            <Button type="submit" loading={isSubmitting} disabled={!contracts.length}>
-              Registrar cobro
-            </Button>
-          </form>
-        </div>
-
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-xs">
-          <h2 className="mb-3 font-semibold text-foreground">Registrar gasto del inmueble</h2>
-          <form onSubmit={handleExpSubmit(onAddExpense)} className="flex flex-col gap-3" noValidate>
-            <Select
-              label="Propiedad"
-              error={expErrors.propertyId?.message}
-              options={
-                properties.length > 0
-                  ? properties.map((p) => ({ value: p.id, label: p.name }))
-                  : [{ value: "", label: "Sin propiedades disponibles" }]
-              }
-              {...registerExp("propertyId")}
-            />
-            <Input
-              label="Tipo de gasto"
-              placeholder="Ej: Mantenimiento, Predial, Administración"
-              required
-              error={expErrors.type?.message}
-              {...registerExp("type")}
-            />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <h2 className="font-semibold text-foreground">Registrar cobro / pago</h2>
+          </CardHeader>
+          <CardBody>
+            <form onSubmit={handleSubmit(onAddPayment)} className="flex flex-col gap-3.5" noValidate>
+              <Select
+                label="Contrato"
+                error={errors.contractId?.message}
+                options={
+                  payableContracts.length > 0
+                    ? payableContracts.map((c) => ({
+                        value: c.id,
+                        label: `${c.property?.name || "Contrato"} (${c.id.slice(0, 8)})`,
+                      }))
+                    : [{ value: "", label: "Sin contratos vigentes disponibles" }]
+                }
+                {...register("contractId")}
+              />
+              <Input
+                label="Concepto"
+                placeholder="Ej: Canon mensual"
+                required
+                error={errors.concept?.message}
+                {...register("concept")}
+              />
               <Controller
-                control={expControl}
+                control={control}
                 name="amount"
                 render={({ field }) => (
                   <MoneyInput
-                    label="Valor"
+                    label="Monto"
                     value={field.value}
                     onChange={field.onChange}
-                    error={expErrors.amount?.message}
+                    error={errors.amount?.message}
                   />
                 )}
               />
-              <Input
-                label="Período"
-                placeholder="Ej: 2026-11"
-                required
-                error={expErrors.period?.message}
-                {...registerExp("period")}
+              <Button type="submit" loading={isSubmitting} disabled={!payableContracts.length}>
+                Registrar cobro
+              </Button>
+            </form>
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <h2 className="font-semibold text-foreground">Registrar gasto del inmueble</h2>
+          </CardHeader>
+          <CardBody>
+            <form onSubmit={handleExpSubmit(onAddExpense)} className="flex flex-col gap-3.5" noValidate>
+              <Select
+                label="Propiedad"
+                error={expErrors.propertyId?.message}
+                options={
+                  properties.length > 0
+                    ? properties.map((p) => ({ value: p.id, label: p.name }))
+                    : [{ value: "", label: "Sin propiedades disponibles" }]
+                }
+                {...registerExp("propertyId")}
               />
-            </div>
-            <Button type="submit" variant="secondary" loading={savingExp} disabled={!properties.length}>
-              Guardar gasto
-            </Button>
-          </form>
-        </div>
+              <Input
+                label="Tipo de gasto"
+                placeholder="Ej: Mantenimiento, Predial, Administración"
+                required
+                error={expErrors.type?.message}
+                {...registerExp("type")}
+              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Controller
+                  control={expControl}
+                  name="amount"
+                  render={({ field }) => (
+                    <MoneyInput
+                      label="Valor"
+                      value={field.value}
+                      onChange={field.onChange}
+                      error={expErrors.amount?.message}
+                    />
+                  )}
+                />
+                <Input
+                  label="Período"
+                  placeholder="Ej: 2026-11"
+                  required
+                  error={expErrors.period?.message}
+                  {...registerExp("period")}
+                />
+              </div>
+              <Button type="submit" variant="secondary" loading={savingExp} disabled={!properties.length}>
+                Guardar gasto
+              </Button>
+            </form>
+          </CardBody>
+        </Card>
       </div>
 
-      <div className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-xs">
-        <h2 className="mb-3 font-semibold text-foreground">Historial de pagos</h2>
-        {payments.length === 0 ? (
-          <EmptyState
-            icon={<Wallet className="h-6 w-6" />}
-            title="Sin pagos registrados"
-            message="Cuando registres cobros o tu inquilino suba comprobantes aparecerán aquí."
+      {loading ? (
+        <ListSkeleton rows={4} />
+      ) : (
+        <>
+          <OwnerPaymentsHistory
+            payments={payments}
+            contractNameById={contractNameById}
+            onConfirm={(id) => void handleConfirm(id)}
+            onRequestReject={setRejectTarget}
+            onOpenReceipt={(path) => void openReceipt(path)}
           />
-        ) : (
-          <ul className="flex flex-col gap-2.5">
-            {payments.map((p) => {
-              const badge = getPaymentStatusBadge(p.status);
-              return (
-                <li
-                  key={p.id}
-                  className="flex flex-col justify-between gap-2 rounded-xl border border-border p-3 text-sm sm:flex-row sm:items-center"
-                >
-                  <div>
-                    <p className="font-medium text-foreground">
-                      {p.concept || "Pago"} — ${Number(p.amount).toLocaleString("es-CO")}
-                    </p>
-                    <p className="text-xs text-muted">
-                      {new Date(p.date).toLocaleDateString("es-CO")}
-                      {p.receipt_url && (
-                        <button
-                          type="button"
-                          onClick={() => void openReceipt(p.receipt_url!)}
-                          className="ml-2 font-medium text-primary hover:underline"
-                        >
-                          Ver comprobante
-                        </button>
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge color={badge.color}>{badge.label}</Badge>
-                    {p.status !== "confirmado" && (
-                      <>
-                        <Button size="sm" variant="secondary" onClick={() => void handleConfirm(p.id)}>
-                          Confirmar
-                        </Button>
-                        {p.status !== "rechazado" && (
-                          <Button size="sm" variant="danger" onClick={() => setRejectTarget(p)}>
-                            Rechazar
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-
-      <div className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-xs">
-        <h2 className="mb-3 font-semibold text-foreground">Historial de gastos</h2>
-        {expenses.length === 0 ? (
-          <EmptyState
-            icon={<Receipt className="h-6 w-6" />}
-            title="Sin gastos registrados"
-            message="Los egresos por mantenimiento, impuestos o administración aparecerán aquí."
+          <OwnerExpensesHistory
+            expenses={expenses}
+            propNameById={propNameById}
+            onRequestDelete={setDeleteExpenseTarget}
           />
-        ) : (
-          <ul className="flex flex-col gap-2.5">
-            {expenses.map((e) => (
-              <li
-                key={e.id}
-                className="flex flex-col justify-between gap-2 rounded-xl border border-border p-3 text-sm sm:flex-row sm:items-center"
-              >
-                <div>
-                  <p className="font-medium text-foreground">
-                    {e.type || "Gasto"} — ${Number(e.amount || 0).toLocaleString("es-CO")}
-                  </p>
-                  <p className="text-xs text-muted">
-                    {propNameById.get(e.property_id || "") || "Inmueble"} · Período: {e.period || "N/A"}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setDeleteExpenseTarget(e)}
-                  className="self-start text-red-700 hover:bg-red-500/10 dark:text-red-400 sm:self-auto"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Eliminar</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+        </>
+      )}
 
-      <div className="mt-6 rounded-2xl border border-border bg-card p-5 shadow-xs">
-        <h2 className="mb-3 font-semibold text-foreground">Calculadora de arrendamiento</h2>
-        <div className="grid gap-3 md:grid-cols-3">
-          <Input label="Precio" inputMode="numeric" value={calcPrice} onChange={(e) => setCalcPrice(e.target.value.replace(/\D/g, ""))} />
-          <Input label="Días" inputMode="numeric" value={calcDays} onChange={(e) => setCalcDays(e.target.value.replace(/\D/g, ""))} />
-          <Input label="Descuento %" inputMode="numeric" value={calcDiscount} onChange={(e) => setCalcDiscount(e.target.value.replace(/\D/g, ""))} />
-        </div>
-        <p className="mt-3 text-lg font-bold text-primary">Total estimado: ${total.toLocaleString("es-CO")}</p>
-      </div>
+      <RentalCalculatorCard />
 
       <ConfirmModal
         open={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
         onConfirm={() => void onConfirmReject()}
         title="Rechazar pago"
-        message={`¿Seguro que deseas marcar como rechazado el pago "${rejectTarget?.concept || "Pago"}"?`}
+        message={`¿Seguro que deseas marcar como rechazado el pago "${rejectTarget?.concept || "Pago"}"? Esta acción es definitiva.`}
         confirmLabel="Sí, rechazar"
         variant="danger"
         loading={busyAction}

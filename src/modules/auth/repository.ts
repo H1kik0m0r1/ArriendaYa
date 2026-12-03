@@ -52,12 +52,17 @@ export async function listDemoInvitations(): Promise<OwnerInvitation[]> {
   return (data as OwnerInvitation[] | null) ?? [];
 }
 
-export async function insertDemoInvitation(email: string) {
+export async function insertDemoInvitation(email: string, expiresAt: string | null = null) {
   const supabase = createClient();
   return supabase.from("owner_invitations").insert({
     email: email.trim().toLowerCase(),
     invited_by: null,
-    expires_at: null,
+    expires_at: expiresAt,
     used_at: null,
   });
+}
+
+export async function deleteDemoInvitation(email: string) {
+  const supabase = createClient();
+  return supabase.from("owner_invitations").delete().eq("email", email.trim().toLowerCase());
 }

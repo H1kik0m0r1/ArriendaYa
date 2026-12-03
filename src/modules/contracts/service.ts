@@ -1,4 +1,5 @@
 import { isDemoMode } from "@/lib/config/env";
+import { addMonthsBogota, getBogotaTodayIso, isValidBogotaDate } from "@/lib/date/bogota";
 import { createClient } from "@/lib/supabase/client";
 import { apiJsonFetch, errResult, okResult, type ServiceResult } from "@/modules/shared/service-result";
 import type { ContractTermsValues } from "./schemas";
@@ -51,6 +52,10 @@ export async function signContract(
     const c = latest as Contract | null;
     const finalized = Boolean(c && c.owner_signature_url && c.tenant_signature_url);
     if (finalized && c) {
+      await supabase
+        .from("contracts")
+        .update({ status: "active", signed_at: new Date().toISOString() })
+        .eq("id", contractId);
       await supabase.from("properties").update({ status: "rented" }).eq("id", c.property_id);
       if (c.request_id) await supabase.from("rental_requests").update({ status: "accepted" }).eq("id", c.request_id);
     }
@@ -73,12 +78,15 @@ export async function runContractLifecycleAction(
   if (isDemoMode()) {
     const supabase = createClient();
     if (action === "renew") {
-      const newEnd = new Date(contract.end_date || new Date());
-      newEnd.setMonth(newEnd.getMonth() + 12);
+      const baseYmd =
+        contract.end_date && isValidBogotaDate(contract.end_date)
+          ? contract.end_date
+          : getBogotaTodayIso();
+      const newEnd = addMonthsBogota(baseYmd, 12);
       const { error } = await supabase
         .from("contracts")
         .update({
-          end_date: newEnd.toISOString().slice(0, 10),
+          end_date: newEnd,
           reminder_month_sent: false,
           reminder_week_sent: false,
           status: "active",

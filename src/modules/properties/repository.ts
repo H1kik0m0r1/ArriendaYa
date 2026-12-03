@@ -1,5 +1,7 @@
 import { isDemoMode } from "@/lib/config/env";
 import { createClient } from "@/lib/supabase/client";
+import { BLOCKING_CONTRACT_STATUSES } from "@/modules/contracts/types";
+import { buildPropertySearchOrFilter } from "./search";
 import type {
   Property,
   PropertyCoordinateItem,
@@ -49,7 +51,12 @@ export async function listPublishedProperties(
     .select("*", useServerPaging ? { count: "exact" } : undefined)
     .eq("status", "published");
 
-  if (filters?.q) query = query.or(`name.ilike.%${filters.q}%,location.ilike.%${filters.q}%`);
+  if (!isDemoMode()) {
+    query = query.eq("moderation_status", "active");
+  }
+
+  const searchOrFilter = buildPropertySearchOrFilter(filters?.q);
+  if (searchOrFilter) query = query.or(searchOrFilter);
   if (filters?.type) query = query.eq("type", filters.type);
   if (filters?.rentalType) query = query.eq("rental_type", filters.rentalType);
   if (filters?.petsAllowed) query = query.eq("pets_allowed", true);
@@ -156,10 +163,21 @@ export async function toggleSavedPropertyRecord(propertyId: string, nextSaved: b
   if (!user) throw new Error("no-auth");
 
   if (nextSaved) {
-    const { error } = await supabase
+    const { data: existing } = await supabase
       .from("saved_properties")
-      .insert({ user_id: user.id, property_id: propertyId });
-    if (error) throw new Error(error.message);
+      .select("property_id")
+      .eq("user_id", user.id)
+      .eq("property_id", propertyId)
+      .limit(1);
+
+    if (!existing || existing.length === 0) {
+      const { error } = await supabase
+        .from("saved_properties")
+        .insert({ user_id: user.id, property_id: propertyId });
+      if (error && (error as { code?: string }).code !== "23505") {
+        throw new Error(error.message);
+      }
+    }
   } else {
     const { error } = await supabase
       .from("saved_properties")
@@ -167,6 +185,15 @@ export async function toggleSavedPropertyRecord(propertyId: string, nextSaved: b
       .eq("user_id", user.id)
       .eq("property_id", propertyId);
     if (error) throw new Error(error.message);
+
+    const userLists = await listSavedListsByUser(user.id);
+    if (userLists.length > 0) {
+      await supabase
+        .from("saved_list_items")
+        .delete()
+        .in("list_id", userLists.map((l) => l.id))
+        .eq("property_id", propertyId);
+    }
   }
   return nextSaved;
 }
@@ -178,7 +205,9 @@ export async function listSavedPropertiesWithImages(userId: string): Promise<Pro
     .select("property_id")
     .eq("user_id", userId);
 
-  const ids = ((saved as Array<{ property_id: string }> | null) ?? []).map((s) => s.property_id);
+  const ids = Array.from(
+    new Set(((saved as Array<{ property_id: string }> | null) ?? []).map((s) => s.property_id))
+  );
   if (ids.length === 0) return [];
 
   const { data: props } = await supabase.from("properties").select("*").in("id", ids);
@@ -198,6 +227,47 @@ export async function listSavedListsByUser(userId: string): Promise<SavedPropert
 export async function insertSavedList(userId: string, name: string) {
   const supabase = createClient();
   return supabase.from("saved_lists").insert({ user_id: userId, name }).select("*").single();
+}
+
+export async function renameSavedListRecord(listId: string, userId: string, name: string) {
+  const supabase = createClient();
+  return supabase
+    .from("saved_lists")
+    .update({ name })
+    .eq("id", listId)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+}
+
+export async function deleteSavedListRecord(listId: string, userId: string) {
+  const supabase = createClient();
+  return supabase.from("saved_lists").delete().eq("id", listId).eq("user_id", userId);
+}
+
+export async function hasBlockingContractForProperty(propertyId: string): Promise<boolean> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("contracts")
+    .select("id")
+    .eq("property_id", propertyId)
+    .in("status", [...BLOCKING_CONTRACT_STATUSES])
+    .limit(1);
+  return Boolean(data && data.length > 0);
+}
+
+export async function listOwnerBlockingContractPropertyIds(ownerId: string): Promise<Set<string>> {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("contracts")
+    .select("property_id")
+    .eq("owner_id", ownerId)
+    .in("status", [...BLOCKING_CONTRACT_STATUSES]);
+  return new Set(
+    ((data as Array<{ property_id?: string | null }> | null) ?? [])
+      .map((row) => row.property_id)
+      .filter((pid): pid is string => Boolean(pid))
+  );
 }
 
 export async function listPublishedPropertyCoordinates(): Promise<PropertyCoordinateItem[]> {

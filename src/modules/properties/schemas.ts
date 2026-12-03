@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidBogotaDate } from "@/lib/date/bogota";
 import { isValidVideoUrl } from "@/lib/utils";
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -102,14 +103,14 @@ export const propertyCharacteristicsServerSchema = z
   });
 
 export const propertySchema = z.object({
-  name: z.string().trim().min(1, "Requerido"),
-  type: z.string().min(1, "Requerido"),
-  max_people: z.coerce.number().int().positive("Debe ser mayor a cero"),
-  area_sqm: z.coerce.number().positive("Debe ser mayor a cero"),
-  location: z.string().trim().min(1, "Requerido"),
+  name: z.string().trim().min(1, "Completa el nombre del inmueble para continuar."),
+  type: z.string().min(1, "Selecciona el tipo de inmueble."),
+  max_people: z.coerce.number().int().positive("Indica una capacidad de al menos 1 persona."),
+  area_sqm: z.coerce.number().positive("Indica un área en m² mayor a cero."),
+  location: z.string().trim().min(1, "Indica la ciudad o barrio donde está ubicado el inmueble."),
   description: z.string().optional(),
   rental_type: z.enum(["vivienda", "recreativo"]),
-  price: z.coerce.number().positive("Debe ser mayor a cero"),
+  price: z.coerce.number().positive("Ingresa un canon o precio mayor a cero."),
 });
 
 export const propertyCharacteristicsFormSchema = z
@@ -210,11 +211,15 @@ export const propertyEditSchema = propertyCharacteristicsFormSchema
         .string()
         .trim()
         .refine((v) => v === "" || (/^\d+$/.test(v) && Number(v) >= 0 && Number(v) <= 95), "Entre 0 y 95%"),
-      discount_until: z.string(),
+      discount_until: z
+        .string()
+        .refine((v) => !v || isValidBogotaDate(v), "Fecha límite de descuento inválida (YYYY-MM-DD)"),
       address: z.string(),
       floor_area: z.string(),
       condition: z.enum(["nueva", "usada"]),
-      available_from: z.string(),
+      available_from: z
+        .string()
+        .refine((v) => !v || isValidBogotaDate(v), "Fecha de disponibilidad inválida (YYYY-MM-DD)"),
       requires_cosigner: z.boolean(),
       deposit_months: z.string(),
       renter_type: z.enum(["inmobiliaria", "dueño directo"]),
@@ -222,7 +227,13 @@ export const propertyEditSchema = propertyCharacteristicsFormSchema
       furnished: z.enum(["amoblado", "semi", "sin amoblar"]),
       pets_allowed: z.boolean(),
       for_new: z.boolean(),
-      video_url: z.string().trim().refine((v) => isValidVideoUrl(v), "Usa una URL de YouTube o Vimeo"),
+      video_url: z
+        .string()
+        .trim()
+        .refine(
+          (v) => isValidVideoUrl(v),
+          "Usa un enlace seguro de YouTube o Vimeo (debe empezar por https://)."
+        ),
       whatsapp_contact: z.string(),
     })
   )
